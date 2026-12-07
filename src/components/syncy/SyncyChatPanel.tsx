@@ -258,10 +258,10 @@ export function SyncyChatPanel({
       transition={{ duration: 0.2, ease: 'easeOut' }}
       aria-label="Syncy AI Travel Companion"
       className={cn(
-        'fixed bottom-20 right-3 z-50 flex flex-col overflow-hidden rounded-2xl border border-border/80 bg-card shadow-2xl lg:bottom-6 lg:right-6 dark:border-white/15 dark:bg-[#091325]',
+        'fixed bottom-20 right-3 z-50 flex flex-col overflow-hidden rounded-2xl border border-border/80 bg-card shadow-2xl lg:bottom-[68px] lg:right-6 dark:border-white/15 dark:bg-[#091325]',
         expanded
-          ? 'left-3 h-[76vh] sm:left-auto sm:h-[640px] sm:w-[460px]'
-          : 'left-3 h-[70vh] max-h-[560px] sm:left-auto sm:w-[390px]'
+          ? 'left-3 h-[76vh] max-h-[calc(100vh-6.5rem)] sm:left-auto sm:h-[640px] sm:w-[460px]'
+          : 'left-3 h-[70vh] max-h-[min(560px,calc(100vh-6.5rem))] sm:left-auto sm:w-[390px]'
       )}
     >
       {/* Header */}

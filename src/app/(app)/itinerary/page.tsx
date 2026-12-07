@@ -1,0 +1,678 @@
+'use client';
+
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { differenceInDays, format, addDays, parseISO } from 'date-fns';
+import {
+  DndContext,
+  closestCenter,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  verticalListSortingStrategy,
+  useSortable,
+  arrayMove,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import {
+  CalendarDays,
+  Plus,
+  GripVertical,
+  Clock,
+  MapPin,
+  Trash2,
+  Pencil,
+  ExternalLink,
+  Check,
+  X,
+  Loader2,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
+import { useAuth } from '@/components/providers';
+import { sendNotifications } from '@/lib/notifications';
+import { formatCurrency } from '@/lib/utils';
+import type { ItineraryItem, PlaceSuggestion, Trip, TripMember } from '@/types/database';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { Badge } from '@/components/ui/badge';
+import { EmptyState } from '@/components/ui/empty-state';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+
+function SortableActivityCard({
+  item,
+  onEdit,
+  onDelete,
+}: {
+  item: ItineraryItem;
+  onEdit: (item: ItineraryItem) => void;
+  onDelete: (id: string) => void;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition } = useSortable({
+    id: item.id,
+  });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  };
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className="flex items-start gap-3 rounded-xl border bg-card p-4 shadow-sm"
+    >
+      <button
+        {...attributes}
+        {...listeners}
+        className="mt-1 cursor-grab text-muted-foreground hover:text-foreground active:cursor-grabbing"
+        aria-label="Drag to reorder"
+      >
+        <GripVertical className="h-4 w-4" />
+      </button>
+
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            {item.start_time && (
+              <Badge variant="secondary" className="gap-1 font-mono">
+                <Clock className="h-3 w-3" /> {item.start_time.slice(0, 5)}
+              </Badge>
+            )}
+            <h4 className="font-semibold text-foreground">{item.activity}</h4>
+          </div>
+          {Number(item.estimated_cost) > 0 && (
+            <span className="text-xs font-semibold text-accent">
+              Est. {formatCurrency(Number(item.estimated_cost))}
+            </span>
+          )}
+        </div>
+
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <MapPin className="h-3.5 w-3.5 shrink-0 text-sky" />
+          {item.location_name}
+          {item.address ? ` — ${item.address}` : ''}
+        </p>
+
+        {item.description && <p className="text-xs text-muted-foreground">{item.description}</p>}
+        {item.notes && (
+          <p className="rounded-lg bg-muted/60 px-2.5 py-1 text-[11px] text-muted-foreground">
+            Note: {item.notes}
+          </p>
+        )}
+      </div>
+
+      <div className="flex shrink-0 gap-1">
+        <Button size="icon" variant="ghost" onClick={() => onEdit(item)}>
+          <Pencil className="h-3.5 w-3.5" />
+        </Button>
+        <Button
+          size="icon"
+          variant="ghost"
+          className="text-destructive"
+          onClick={() => onDelete(item.id)}
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export default function ItineraryPage() {
+  const { user, profile } = useAuth();
+  const searchParams = useSearchParams();
+  const initialTripId = searchParams.get('tripId') || '';
+
+  const [trips, setTrips] = useState<Trip[]>([]);
+  const [selectedTripId, setSelectedTripId] = useState(initialTripId);
+  const [members, setMembers] = useState<TripMember[]>([]);
+  const [items, setItems] = useState<ItineraryItem[]>([]);
+  const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
+  const [activeDay, setActiveDay] = useState(1);
+
+  // Add/Edit Modal
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<ItineraryItem | null>(null);
+  const [activity, setActivity] = useState('');
+  const [locationName, setLocationName] = useState('');
+  const [address, setAddress] = useState('');
+  const [startTime, setStartTime] = useState('09:00');
+  const [estimatedCost, setEstimatedCost] = useState('0');
+  const [travelDuration, setTravelDuration] = useState('30');
+  const [description, setDescription] = useState('');
+  const [notes, setNotes] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const sensors = useSensors(useSensor(PointerSensor));
+
+  const loadTrips = useCallback(async () => {
+    if (!user || !isSupabaseConfigured()) return;
+    const supabase = createClient();
+    const { data: memRows } = await supabase
+      .from('trip_members')
+      .select('trip_id')
+      .eq('user_id', user.id)
+      .eq('status', 'active');
+
+    const ids = (memRows || []).map((r) => r.trip_id);
+    if (ids.length === 0) return;
+
+    const { data } = await supabase.from('trips').select('*').in('id', ids);
+    const list = (data || []) as Trip[];
+    setTrips(list);
+    if (!selectedTripId && list.length > 0) setSelectedTripId(list[0].id);
+  }, [user, selectedTripId]);
+
+  const loadItinerary = useCallback(async () => {
+    if (!selectedTripId || !isSupabaseConfigured()) return;
+    const supabase = createClient();
+    const [{ data: memData }, { data: itemData }, { data: sugData }] = await Promise.all([
+      supabase
+        .from('trip_members')
+        .select('*')
+        .eq('trip_id', selectedTripId)
+        .eq('status', 'active'),
+      supabase
+        .from('itinerary_items')
+        .select('*')
+        .eq('trip_id', selectedTripId)
+        .order('sort_order', { ascending: true }),
+      supabase
+        .from('place_suggestions')
+        .select('*, suggester:profiles!place_suggestions_suggested_by_fkey(*)')
+        .eq('trip_id', selectedTripId)
+        .eq('status', 'pending'),
+    ]);
+
+    if (memData) setMembers(memData as TripMember[]);
+    if (itemData) setItems(itemData as ItineraryItem[]);
+    if (sugData) setSuggestions(sugData as PlaceSuggestion[]);
+  }, [selectedTripId]);
+
+  useEffect(() => {
+    loadTrips();
+  }, [loadTrips]);
+
+  useEffect(() => {
+    loadItinerary();
+    if (!selectedTripId || !isSupabaseConfigured()) return;
+    const supabase = createClient();
+    const channel = supabase
+      .channel(`itinerary:${selectedTripId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'itinerary_items', filter: `trip_id=eq.${selectedTripId}` },
+        () => loadItinerary()
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [selectedTripId, loadItinerary]);
+
+  const currentTrip = trips.find((t) => t.id === selectedTripId);
+  const totalDays = currentTrip
+    ? Math.max(1, differenceInDays(parseISO(currentTrip.end_date), parseISO(currentTrip.start_date)) + 1)
+    : 3;
+
+  const dayItems = useMemo(
+    () => items.filter((i) => i.day_number === activeDay),
+    [items, activeDay]
+  );
+
+  const dayCost = dayItems.reduce((sum, i) => sum + Number(i.estimated_cost || 0), 0);
+  const totalTripItineraryCost = items.reduce((sum, i) => sum + Number(i.estimated_cost || 0), 0);
+
+  const myRole = members.find((m) => m.user_id === user?.id)?.role;
+  const isAdmin = currentTrip?.created_by === user?.id || myRole === 'owner' || myRole === 'admin';
+
+  const openAddModal = () => {
+    setEditing(null);
+    setActivity('');
+    setLocationName('');
+    setAddress('');
+    setStartTime('09:00');
+    setEstimatedCost('0');
+    setTravelDuration('30');
+    setDescription('');
+    setNotes('');
+    setModalOpen(true);
+  };
+
+  const openEditModal = (item: ItineraryItem) => {
+    setEditing(item);
+    setActivity(item.activity);
+    setLocationName(item.location_name);
+    setAddress(item.address || '');
+    setStartTime(item.start_time?.slice(0, 5) || '09:00');
+    setEstimatedCost(String(item.estimated_cost || 0));
+    setTravelDuration(String(item.travel_duration_minutes || 0));
+    setDescription(item.description || '');
+    setNotes(item.notes || '');
+    setModalOpen(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !selectedTripId) return;
+    setSaving(true);
+    try {
+      const supabase = createClient();
+      const { data: dayRow } = await supabase
+        .from('itineraries')
+        .upsert(
+          { trip_id: selectedTripId, day_number: activeDay, title: `Day ${activeDay}` },
+          { onConflict: 'trip_id,day_number' }
+        )
+        .select()
+        .single();
+
+      if (!dayRow) return;
+
+      if (editing) {
+        await supabase
+          .from('itinerary_items')
+          .update({
+            activity,
+            location_name: locationName,
+            address: address || null,
+            start_time: startTime || null,
+            estimated_cost: parseFloat(estimatedCost) || 0,
+            travel_duration_minutes: parseInt(travelDuration, 10) || 0,
+            description: description || null,
+            notes: notes || null,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', editing.id);
+        toast.success('Activity updated!');
+      } else {
+        await supabase.from('itinerary_items').insert({
+          itinerary_id: dayRow.id,
+          trip_id: selectedTripId,
+          day_number: activeDay,
+          sort_order: dayItems.length,
+          activity,
+          location_name: locationName,
+          address: address || null,
+          start_time: startTime || null,
+          estimated_cost: parseFloat(estimatedCost) || 0,
+          travel_duration_minutes: parseInt(travelDuration, 10) || 0,
+          description: description || null,
+          notes: notes || null,
+          created_by: user.id,
+        });
+
+        await sendNotifications({
+          userIds: members.map((m) => m.user_id).filter((id) => id !== user.id),
+          tripId: selectedTripId,
+          type: 'itinerary_updated',
+          title: 'Itinerary Updated',
+          message: `${profile?.full_name || 'A member'} added "${activity}" to Day ${activeDay}.`,
+          link: `/itinerary?tripId=${selectedTripId}`,
+        });
+        toast.success('Activity added!');
+      }
+
+      setModalOpen(false);
+      loadItinerary();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    const supabase = createClient();
+    await supabase.from('itinerary_items').delete().eq('id', id);
+    toast.success('Activity removed.');
+    loadItinerary();
+  };
+
+  const handleDragEnd = async (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+
+    const oldIndex = dayItems.findIndex((i) => i.id === active.id);
+    const newIndex = dayItems.findIndex((i) => i.id === over.id);
+    const reordered = arrayMove(dayItems, oldIndex, newIndex);
+
+    setItems((prev) => [
+      ...prev.filter((i) => i.day_number !== activeDay),
+      ...reordered.map((item, idx) => ({ ...item, sort_order: idx })),
+    ]);
+
+    const supabase = createClient();
+    await Promise.all(
+      reordered.map((item, idx) =>
+        supabase.from('itinerary_items').update({ sort_order: idx }).eq('id', item.id)
+      )
+    );
+  };
+
+  const handleApproveSuggestion = async (sug: PlaceSuggestion, approve: boolean) => {
+    if (!user || !selectedTripId) return;
+    const supabase = createClient();
+    await supabase
+      .from('place_suggestions')
+      .update({ status: approve ? 'approved' : 'rejected', reviewed_by: user.id })
+      .eq('id', sug.id);
+
+    if (approve) {
+      const { data: dayRow } = await supabase
+        .from('itineraries')
+        .upsert(
+          { trip_id: selectedTripId, day_number: sug.suggested_day, title: `Day ${sug.suggested_day}` },
+          { onConflict: 'trip_id,day_number' }
+        )
+        .select()
+        .single();
+      if (dayRow) {
+        await supabase.from('itinerary_items').insert({
+          itinerary_id: dayRow.id,
+          trip_id: selectedTripId,
+          day_number: sug.suggested_day,
+          sort_order: 99,
+          start_time: sug.suggested_time,
+          location_name: sug.name,
+          address: sug.address,
+          latitude: sug.latitude,
+          longitude: sug.longitude,
+          place_id: sug.place_id,
+          activity: `Visit ${sug.name}`,
+          notes: sug.notes,
+          created_by: user.id,
+        });
+      }
+      toast.success(`Approved "${sug.name}" into Day ${sug.suggested_day}!`);
+    } else {
+      toast.success('Suggestion declined.');
+    }
+    loadItinerary();
+  };
+
+  const dailyRouteUrl = useMemo(() => {
+    if (dayItems.length === 0) return null;
+    const stops = dayItems.map((i) => encodeURIComponent(i.address || i.location_name));
+    const destination = stops[stops.length - 1];
+    const origin = stops[0];
+    const waypoints = stops.slice(1, -1).join('|');
+    return `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${destination}${
+      waypoints ? `&waypoints=${waypoints}` : ''
+    }`;
+  }, [dayItems]);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Collaborative Itinerary</h1>
+          <p className="text-sm text-muted-foreground">
+            Plan day-by-day activities, drag to reorder, and preview daily Google Maps routes.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {trips.length > 0 && (
+            <select
+              value={selectedTripId}
+              onChange={(e) => {
+                setSelectedTripId(e.target.value);
+                setActiveDay(1);
+              }}
+              className="h-10 rounded-lg border border-input bg-background px-3 text-sm font-medium"
+            >
+              {trips.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <Button onClick={openAddModal} disabled={!selectedTripId}>
+            <Plus className="h-4 w-4" /> Add Activity
+          </Button>
+        </div>
+      </div>
+
+      {!selectedTripId ? (
+        <EmptyState
+          icon={<CalendarDays className="h-6 w-6" />}
+          title="No trips available"
+          description="Create or join a trip to start building a collaborative itinerary."
+        />
+      ) : (
+        <>
+          {/* Day Tabs */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-2">
+              {Array.from({ length: totalDays }).map((_, i) => {
+                const dayNum = i + 1;
+                const dateLabel = currentTrip
+                  ? format(addDays(parseISO(currentTrip.start_date), i), 'MMM d')
+                  : '';
+                return (
+                  <button
+                    key={dayNum}
+                    onClick={() => setActiveDay(dayNum)}
+                    className={`rounded-xl px-4 py-2 text-xs font-semibold transition-all ${
+                      activeDay === dayNum
+                        ? 'bg-primary text-primary-foreground shadow-sm'
+                        : 'border bg-card text-muted-foreground hover:bg-muted'
+                    }`}
+                  >
+                    Day {dayNum} {dateLabel ? `· ${dateLabel}` : ''}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-3 text-xs">
+              <span className="text-muted-foreground">
+                Day Est: <strong>{formatCurrency(dayCost)}</strong> · Trip Est:{' '}
+                <strong>{formatCurrency(totalTripItineraryCost)}</strong>
+              </span>
+              {dailyRouteUrl && (
+                <Button size="sm" variant="outline" asChild>
+                  <a href={dailyRouteUrl} target="_blank" rel="noreferrer">
+                    <ExternalLink className="h-3.5 w-3.5" /> Daily Route
+                  </a>
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {/* Pending Suggestions */}
+          {isAdmin && suggestions.length > 0 && (
+            <Card className="border-sky/40">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base">
+                  Member Place Suggestions ({suggestions.length})
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-2.5">
+                {suggestions.map((sug) => (
+                  <div
+                    key={sug.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3"
+                  >
+                    <div>
+                      <p className="text-sm font-semibold">{sug.name}</p>
+                      <p className="text-xs text-muted-foreground">
+                        Suggested for Day {sug.suggested_day} by{' '}
+                        {sug.suggester?.full_name || 'Member'}
+                      </p>
+                    </div>
+                    <div className="flex gap-2">
+                      <Button
+                        size="sm"
+                        variant="accent"
+                        onClick={() => handleApproveSuggestion(sug, true)}
+                      >
+                        <Check className="h-3.5 w-3.5" /> Approve
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleApproveSuggestion(sug, false)}
+                      >
+                        <X className="h-3.5 w-3.5" /> Decline
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Day Activities with Drag & Drop */}
+          {dayItems.length === 0 ? (
+            <EmptyState
+              icon={<CalendarDays className="h-6 w-6" />}
+              title={`Nothing planned for Day ${activeDay}`}
+              description="Add a custom activity or add places directly from Explore Nearby."
+              action={<Button onClick={openAddModal}>Add Activity</Button>}
+            />
+          ) : (
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              onDragEnd={handleDragEnd}
+            >
+              <SortableContext
+                items={dayItems.map((i) => i.id)}
+                strategy={verticalListSortingStrategy}
+              >
+                <div className="space-y-3">
+                  {dayItems.map((item) => (
+                    <SortableActivityCard
+                      key={item.id}
+                      item={item}
+                      onEdit={openEditModal}
+                      onDelete={handleDelete}
+                    />
+                  ))}
+                </div>
+              </SortableContext>
+            </DndContext>
+          )}
+        </>
+      )}
+
+      {/* Add / Edit Activity Modal */}
+      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>
+              {editing ? 'Edit Activity' : `Add Activity to Day ${activeDay}`}
+            </DialogTitle>
+            <DialogDescription>
+              Collaborate with your group on timing, locations, and estimated costs.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSave} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label>Activity Title</Label>
+              <Input
+                value={activity}
+                onChange={(e) => setActivity(e.target.value)}
+                placeholder="Morning Darshan / Beach Sunset"
+                required
+              />
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label>Location Name</Label>
+                <Input
+                  value={locationName}
+                  onChange={(e) => setLocationName(e.target.value)}
+                  placeholder="Tirumala Temple"
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Start Time</Label>
+                <Input
+                  type="time"
+                  value={startTime}
+                  onChange={(e) => setStartTime(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Address (optional)</Label>
+              <Input
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                placeholder="Full street address for Google Maps route"
+              />
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label>Estimated Cost (₹)</Label>
+                <Input
+                  type="number"
+                  value={estimatedCost}
+                  onChange={(e) => setEstimatedCost(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Travel Duration (mins)</Label>
+                <Input
+                  type="number"
+                  value={travelDuration}
+                  onChange={(e) => setTravelDuration(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Description</Label>
+              <Textarea
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Details about the stop..."
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Notes</Label>
+              <Input
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Carry ID proof, book tickets online..."
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={saving}>
+                {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+                {editing ? 'Update' : 'Add Activity'}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

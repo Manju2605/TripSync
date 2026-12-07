@@ -1,0 +1,147 @@
+'use client';
+
+import React, { useEffect, useState, useCallback } from 'react';
+import Link from 'next/link';
+import { Bell, CheckCheck } from 'lucide-react';
+import { formatDistanceToNow } from 'date-fns';
+import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
+import { useAuth } from '@/components/providers';
+import type { AppNotification } from '@/types/database';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { cn } from '@/lib/utils';
+
+export function NotificationBell() {
+  const { user } = useAuth();
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [open, setOpen] = useState(false);
+
+  const loadNotifications = useCallback(async () => {
+    if (!user || !isSupabaseConfigured()) return;
+    const supabase = createClient();
+    const { data } = await supabase
+      .from('notifications')
+      .select('*')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: false })
+      .limit(12);
+    if (data) setNotifications(data as AppNotification[]);
+  }, [user]);
+
+  useEffect(() => {
+    loadNotifications();
+    if (!user || !isSupabaseConfigured()) return;
+
+    const supabase = createClient();
+    const channel = supabase
+      .channel(`notifications:${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'notifications',
+          filter: `user_id=eq.${user.id}`,
+        },
+        (payload) => {
+          setNotifications((prev) => [payload.new as AppNotification, ...prev].slice(0, 12));
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [user, loadNotifications]);
+
+  const unreadCount = notifications.filter((n) => !n.is_read).length;
+
+  const markAsRead = async (id: string) => {
+    const supabase = createClient();
+    await supabase.from('notifications').update({ is_read: true }).eq('id', id);
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
+  };
+
+  const markAllRead = async () => {
+    if (!user) return;
+    const supabase = createClient();
+    await supabase
+      .from('notifications')
+      .update({ is_read: true })
+      .eq('user_id', user.id)
+      .eq('is_read', false);
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+  };
+
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon" className="relative" aria-label="Notifications">
+          <Bell className="h-5 w-5" />
+          {unreadCount > 0 && (
+            <span className="absolute right-1.5 top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-bold text-white">
+              {unreadCount > 9 ? '9+' : unreadCount}
+            </span>
+          )}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-80 p-0">
+        <div className="flex items-center justify-between border-b px-4 py-3">
+          <span className="text-sm font-semibold">Notifications</span>
+          {unreadCount > 0 && (
+            <button
+              onClick={markAllRead}
+              className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline dark:text-sky"
+            >
+              <CheckCheck className="h-3.5 w-3.5" /> Mark all read
+            </button>
+          )}
+        </div>
+        <div className="max-h-80 overflow-y-auto divide-y">
+          {notifications.length === 0 ? (
+            <div className="px-4 py-8 text-center text-xs text-muted-foreground">
+              You&apos;re all caught up!
+            </div>
+          ) : (
+            notifications.map((item) => (
+              <div
+                key={item.id}
+                onClick={() => !item.is_read && markAsRead(item.id)}
+                className={cn(
+                  'cursor-pointer px-4 py-3 transition-colors hover:bg-muted/60',
+                  !item.is_read && 'bg-sky/5'
+                )}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-xs font-semibold text-foreground">{item.title}</p>
+                  {!item.is_read && (
+                    <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-sky" />
+                  )}
+                </div>
+                <p className="mt-0.5 text-xs text-muted-foreground line-clamp-2">
+                  {item.message}
+                </p>
+                <p className="mt-1 text-[10px] text-muted-foreground">
+                  {formatDistanceToNow(new Date(item.created_at), { addSuffix: true })}
+                </p>
+              </div>
+            ))
+          )}
+        </div>
+        <div className="border-t p-2 text-center">
+          <Link
+            href="/notifications"
+            onClick={() => setOpen(false)}
+            className="block rounded-lg py-1.5 text-xs font-medium text-primary hover:bg-muted dark:text-sky"
+          >
+            View all notifications
+          </Link>
+        </div>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}

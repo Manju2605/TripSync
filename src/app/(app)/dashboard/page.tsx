@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   differenceInCalendarDays,
   format,
@@ -103,6 +104,15 @@ export default function DashboardPage() {
   const [activities, setActivities] = useState<AppNotification[]>([]);
   const [loading, setLoading] = useState(true);
   const [heroSlide, setHeroSlide] = useState(0);
+  const prefersReduced = useReducedMotion();
+
+  useEffect(() => {
+    if (prefersReduced) return;
+    const timer = setInterval(() => {
+      setHeroSlide((prev) => (prev + 1) % HERO_SLIDES.length);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [prefersReduced]);
   const [featuredIndex, setFeaturedIndex] = useState(0);
   const [expenseFilter, setExpenseFilter] = useState<'all' | 'month'>('all');
 
@@ -355,14 +365,25 @@ export default function DashboardPage() {
             <p className="text-sm font-medium text-sky-200/90 sm:text-base">
               Hey, <span className="font-semibold text-white">{firstName}</span>! 👋
             </p>
-            <h1 className="text-2xl font-bold tracking-tight sm:text-4xl">
-              {currentHero.prefix}
-              <span className="font-script text-3xl font-bold text-cyan-300 drop-shadow-[0_0_16px_rgba(34,211,238,0.45)] sm:text-5xl">
-                {currentHero.highlight}
-              </span>
-              {currentHero.suffix}
-            </h1>
-            <p className="text-xs text-slate-200/85 sm:text-sm">{currentHero.subtitle}</p>
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={heroSlide}
+                initial={prefersReduced ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={prefersReduced ? undefined : { opacity: 0, y: -6 }}
+                transition={{ duration: 0.3, ease: 'easeOut' }}
+                className="space-y-2"
+              >
+                <h1 className="text-2xl font-bold tracking-tight sm:text-4xl">
+                  {currentHero.prefix}
+                  <span className="font-script text-3xl font-bold text-cyan-300 drop-shadow-[0_0_16px_rgba(34,211,238,0.45)] sm:text-5xl">
+                    {currentHero.highlight}
+                  </span>
+                  {currentHero.suffix}
+                </h1>
+                <p className="text-xs text-slate-200/85 sm:text-sm">{currentHero.subtitle}</p>
+              </motion.div>
+            </AnimatePresence>
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
               <Button
@@ -388,17 +409,14 @@ export default function DashboardPage() {
           {/* Bottom Quote + Slide Indicators */}
           <div className="flex items-end justify-between">
             <div className="hidden sm:block" />
-            <div className="flex items-center gap-1.5">
+            <div className="pointer-events-none flex items-center gap-1.5" aria-hidden="true">
               {HERO_SLIDES.map((_, idx) => (
-                <button
+                <span
                   key={idx}
-                  type="button"
-                  onClick={() => setHeroSlide(idx)}
-                  aria-label={`Hero slide ${idx + 1}`}
                   className={
                     idx === heroSlide
-                      ? 'h-1.5 w-5 rounded-full bg-white transition-all'
-                      : 'h-1.5 w-1.5 rounded-full bg-white/40 transition-all hover:bg-white/70'
+                      ? 'h-1.5 w-5 rounded-full bg-white transition-all duration-300'
+                      : 'h-1.5 w-1.5 rounded-full bg-white/40 transition-all duration-300'
                   }
                 />
               ))}

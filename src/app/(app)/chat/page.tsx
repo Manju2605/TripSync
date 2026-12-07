@@ -19,28 +19,41 @@ export default function GroupChatPage() {
       setLoading(false);
       return;
     }
-    setLoading(true);
+
+    // Instant hydration from localStorage so Group Chat opens immediately
+    const cacheKey = `tripsync_trips_cache_${user.id}`;
+    try {
+      const cached = localStorage.getItem(cacheKey);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setTrips(parsed);
+          setLoading(false);
+        }
+      }
+    } catch {
+      // Ignore cache read errors
+    }
+
     try {
       const supabase = createClient();
-      const { data: memRows } = await supabase
+      const { data } = await supabase
         .from('trip_members')
-        .select('trip_id')
+        .select('trip:trips(*)')
         .eq('user_id', user.id)
         .eq('status', 'active');
 
-      const ids = (memRows || []).map((r) => r.trip_id);
-      if (ids.length === 0) {
-        setTrips([]);
-        return;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const list = ((data || []) as any[])
+        .map((r) => r.trip)
+        .filter(Boolean) as TripWithMembers[];
+
+      setTrips(list);
+      try {
+        localStorage.setItem(cacheKey, JSON.stringify(list));
+      } catch {
+        // Ignore cache write errors
       }
-
-      const { data } = await supabase
-        .from('trips')
-        .select('*')
-        .in('id', ids)
-        .order('start_date', { ascending: false });
-
-      setTrips((data || []) as TripWithMembers[]);
     } finally {
       setLoading(false);
     }
@@ -51,15 +64,15 @@ export default function GroupChatPage() {
   }, [loadTrips]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Group Chat</h1>
         <p className="text-sm text-muted-foreground">
-          Coordinate with your trip crew, share sudden plans, and view full message history anytime.
+          Coordinate with your trip crew, share sudden plans, and vote on polls anytime.
         </p>
       </div>
 
-      {loading ? (
+      {loading && trips.length === 0 ? (
         <Skeleton className="h-[520px] w-full rounded-2xl" />
       ) : trips.length === 0 ? (
         <EmptyState

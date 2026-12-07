@@ -96,8 +96,13 @@ export function TripGroupChat({
     }
   }, [trips, selectedTripId]);
 
+  const initialScrollDoneRef = useRef(false);
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (messages.length === 0) return;
+    bottomRef.current?.scrollIntoView({
+      behavior: initialScrollDoneRef.current ? 'smooth' : 'auto',
+    });
+    initialScrollDoneRef.current = true;
   }, [messages.length]);
 
   const markAllSeen = useCallback(
@@ -115,7 +120,14 @@ export function TripGroupChat({
       });
       if (res.ok) {
         const data = await res.json();
-        if (data.messages) setMessages(data.messages);
+        if (data.messages) {
+          setMessages(data.messages);
+          try {
+            localStorage.setItem(`tripsync_chat_${tripId}`, JSON.stringify(data.messages));
+          } catch {
+            // Ignore
+          }
+        }
         channelRef.current?.send({
           type: 'broadcast',
           event: 'messages-seen',
@@ -133,7 +145,23 @@ export function TripGroupChat({
   const loadMessages = useCallback(
     async (tripId: string) => {
       if (!tripId || !isSupabaseConfigured()) return;
-      setLoadingMsgs(true);
+
+      // Instant local cache hydration for 0ms perceived load
+      let hadCache = false;
+      try {
+        const cached = localStorage.getItem(`tripsync_chat_${tripId}`);
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setMessages(parsed);
+            hadCache = true;
+          }
+        }
+      } catch {
+        // Ignore
+      }
+
+      if (!hadCache) setLoadingMsgs(true);
       try {
         const res = await fetch(`/api/chat?tripId=${encodeURIComponent(tripId)}`, {
           cache: 'no-store',
@@ -142,7 +170,13 @@ export function TripGroupChat({
           const data = await res.json();
           const list: StoredChatMessage[] = data.messages || [];
           setMessages(list);
-          markAllSeen(tripId, list);
+          try {
+            localStorage.setItem(`tripsync_chat_${tripId}`, JSON.stringify(list));
+          } catch {
+            // Ignore
+          }
+          // Run markAllSeen in background without blocking UI
+          void markAllSeen(tripId, list);
         }
       } finally {
         setLoadingMsgs(false);

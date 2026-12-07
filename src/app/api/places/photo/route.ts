@@ -12,9 +12,13 @@ export async function GET(request: Request) {
     return new NextResponse('Missing photo reference', { status: 400 });
   }
 
-  const googleUrl = `https://maps.googleapis.com/maps/api/place/photo?maxwidth=600&photo_reference=${encodeURIComponent(
-    ref
-  )}&key=${apiKey}`;
+  const googleUrl = ref.startsWith('places/')
+    ? `https://places.googleapis.com/v1/${ref}/media?maxWidthPx=600&key=${encodeURIComponent(
+        apiKey
+      )}`
+    : `https://maps.googleapis.com/maps/api/place/photo?maxwidth=600&photo_reference=${encodeURIComponent(
+        ref
+      )}&key=${apiKey}`;
 
   const upstream = await fetch(googleUrl);
   if (!upstream.ok) {

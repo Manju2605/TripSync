@@ -1,21 +1,27 @@
 import { NextResponse } from 'next/server';
 
-interface GooglePlaceResult {
-  place_id: string;
-  name: string;
-  vicinity?: string;
-  formatted_address?: string;
+interface NewPlaceResult {
+  id: string;
+  displayName?: { text: string };
+  formattedAddress?: string;
   rating?: number;
-  user_ratings_total?: number;
-  geometry: {
-    location: { lat: number; lng: number };
-  };
-  opening_hours?: {
-    open_now?: boolean;
-  };
-  photos?: Array<{ photo_reference: string }>;
+  userRatingCount?: number;
+  location?: { latitude: number; longitude: number };
+  regularOpeningHours?: { openNow?: boolean };
+  photos?: Array<{ name: string }>;
   types?: string[];
 }
+
+const TYPE_TO_QUERY: Record<string, string> = {
+  tourist_attraction: 'tourist attractions',
+  'hindu_temple,place_of_worship': 'temples and shrines',
+  restaurant: 'restaurants',
+  lodging: 'hotels',
+  shopping_mall: 'shopping malls and markets',
+  park: 'parks and gardens',
+  museum: 'historical places and museums',
+  'amusement_park,night_club': 'entertainment and amusement parks',
+};
 
 export async function GET(request: Request) {
   const apiKey = process.env.GOOGLE_PLACES_API_KEY || process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY;
@@ -30,75 +36,73 @@ export async function GET(request: Request) {
   }
 
   const { searchParams } = new URL(request.url);
-  const destination = searchParams.get('destination') || '';
-  const query = searchParams.get('query') || '';
+  const destination = searchParams.get('destination')?.trim() || '';
+  const query = searchParams.get('query')?.trim() || '';
   const type = searchParams.get('type') || 'tourist_attraction';
-  const lat = searchParams.get('lat');
-  const lng = searchParams.get('lng');
+
+  const categoryText = TYPE_TO_QUERY[type] || type.replace(/_/g, ' ');
+  const textQuery = query
+    ? destination
+      ? `${query} in ${destination}`
+      : query
+    : destination
+      ? `${categoryText} in ${destination}`
+      : categoryText;
+
+  if (!textQuery.trim()) {
+    return NextResponse.json(
+      { error: 'Provide a destination or search query.' },
+      { status: 400 }
+    );
+  }
 
   try {
-    let centerLat = lat ? parseFloat(lat) : null;
-    let centerLng = lng ? parseFloat(lng) : null;
+    const res = await fetch('https://places.googleapis.com/v1/places:searchText', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': apiKey,
+        'X-Goog-FieldMask':
+          'places.id,places.displayName,places.formattedAddress,places.rating,places.userRatingCount,places.location,places.regularOpeningHours,places.photos,places.types',
+      },
+      body: JSON.stringify({
+        textQuery,
+        maxResultCount: 18,
+      }),
+    });
 
-    // Geocode destination if coordinates were not provided
-    if ((centerLat === null || centerLng === null) && destination) {
-      const geoUrl = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(
-        destination
-      )}&key=${apiKey}`;
-      const geoRes = await fetch(geoUrl);
-      const geoData = await geoRes.json();
-
-      if (geoData.status === 'OK' && geoData.results?.[0]?.geometry?.location) {
-        centerLat = geoData.results[0].geometry.location.lat;
-        centerLng = geoData.results[0].geometry.location.lng;
-      }
-    }
-
-    let placesUrl = '';
-    if (query.trim()) {
-      const searchText = destination ? `${query} in ${destination}` : query;
-      placesUrl = `https://maps.googleapis.com/maps/api/place/textsearch/json?query=${encodeURIComponent(
-        searchText
-      )}&key=${apiKey}`;
-    } else if (centerLat !== null && centerLng !== null) {
-      const primaryType = type.split(',')[0];
-      placesUrl = `https://maps.googleapis.com/maps/api/place/nearbysearch/json?location=${centerLat},${centerLng}&radius=12000&type=${encodeURIComponent(
-        primaryType
-      )}&key=${apiKey}`;
-    } else {
-      return NextResponse.json(
-        { error: 'Provide either a destination or coordinates.' },
-        { status: 400 }
-      );
-    }
-
-    const res = await fetch(placesUrl);
     const data = await res.json();
 
-    if (data.status !== 'OK' && data.status !== 'ZERO_RESULTS') {
+    if (!res.ok) {
       return NextResponse.json(
-        { error: data.error_message || `Google Places returned status: ${data.status}` },
-        { status: 502 }
+        {
+          error:
+            data?.error?.message || `Google Places API (New) returned status ${res.status}`,
+        },
+        { status: res.status }
       );
     }
 
-    const places = ((data.results || []) as GooglePlaceResult[]).map((p) => ({
-      place_id: p.place_id,
-      name: p.name,
-      address: p.formatted_address || p.vicinity || '',
-      rating: p.rating ?? null,
-      user_ratings_total: p.user_ratings_total ?? 0,
-      lat: p.geometry.location.lat,
-      lng: p.geometry.location.lng,
-      open_now: p.opening_hours?.open_now ?? null,
-      photo_reference: p.photos?.[0]?.photo_reference ?? null,
-      types: p.types ?? [],
-    }));
+    const rawPlaces = (data.places || []) as NewPlaceResult[];
+    const places = rawPlaces
+      .filter((p) => p.location)
+      .map((p) => ({
+        place_id: p.id,
+        name: p.displayName?.text || 'Unnamed Place',
+        address: p.formattedAddress || '',
+        rating: p.rating ?? null,
+        user_ratings_total: p.userRatingCount ?? 0,
+        lat: p.location!.latitude,
+        lng: p.location!.longitude,
+        open_now: p.regularOpeningHours?.openNow ?? null,
+        photo_reference: p.photos?.[0]?.name ?? null,
+        types: p.types ?? [],
+      }));
 
-    return NextResponse.json({
-      center: centerLat !== null && centerLng !== null ? { lat: centerLat, lng: centerLng } : null,
-      places,
-    });
+    const center =
+      places.length > 0 ? { lat: places[0].lat, lng: places[0].lng } : null;
+
+    return NextResponse.json({ center, places });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Failed to query Google Places.';
     return NextResponse.json({ error: message }, { status: 500 });

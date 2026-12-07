@@ -30,6 +30,12 @@ import {
   ArrowRight,
   ChevronLeft,
   ChevronRight,
+  MessageCircle,
+  CalendarDays,
+  FolderLock,
+  Bell,
+  Settings,
+  Navigation,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -115,6 +121,7 @@ export default function DashboardPage() {
   }, [prefersReduced]);
   const [featuredIndex, setFeaturedIndex] = useState(0);
   const [expenseFilter, setExpenseFilter] = useState<'all' | 'month'>('all');
+  const [showAllActions, setShowAllActions] = useState(false);
 
   const loadDashboard = useCallback(async () => {
     if (!user || !isSupabaseConfigured()) {
@@ -297,7 +304,45 @@ export default function DashboardPage() {
       icon: Music,
       color: 'bg-rose-500/15 text-rose-500 dark:text-rose-300 ring-1 ring-rose-400/25',
     },
+    {
+      label: 'Group Chat',
+      href: '/chat',
+      icon: MessageCircle,
+      color: 'bg-teal-500/15 text-teal-500 dark:text-teal-300 ring-1 ring-teal-400/25',
+    },
+    {
+      label: 'Itinerary',
+      href: '/itinerary',
+      icon: CalendarDays,
+      color: 'bg-amber-500/15 text-amber-500 dark:text-amber-300 ring-1 ring-amber-400/25',
+    },
+    {
+      label: 'Live Map',
+      href: '/map',
+      icon: Navigation,
+      color: 'bg-cyan-500/15 text-cyan-500 dark:text-cyan-300 ring-1 ring-cyan-400/25',
+    },
+    {
+      label: 'Travel Vault',
+      href: '/vault',
+      icon: FolderLock,
+      color: 'bg-purple-500/15 text-purple-500 dark:text-purple-300 ring-1 ring-purple-400/25',
+    },
+    {
+      label: 'Notifications',
+      href: '/notifications',
+      icon: Bell,
+      color: 'bg-orange-500/15 text-orange-500 dark:text-orange-300 ring-1 ring-orange-400/25',
+    },
+    {
+      label: 'Settings',
+      href: '/settings',
+      icon: Settings,
+      color: 'bg-slate-500/15 text-slate-500 dark:text-slate-300 ring-1 ring-slate-400/25',
+    },
   ];
+
+  const visibleQuickActions = showAllActions ? quickActions : quickActions.slice(0, 6);
 
   const kpiCards = [
     {
@@ -666,15 +711,16 @@ export default function DashboardPage() {
                 <Sparkles className="h-4 w-4 text-amber-400" />
                 <h2 className="text-base font-semibold">Quick Actions</h2>
               </div>
-              <Link
-                href="/trips"
+              <button
+                type="button"
+                onClick={() => setShowAllActions((v) => !v)}
                 className="text-xs font-medium text-primary hover:underline dark:text-sky"
               >
-                View all →
-              </Link>
+                {showAllActions ? 'Show less ↑' : 'View all →'}
+              </button>
             </div>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-              {quickActions.map((action) => {
+              {visibleQuickActions.map((action) => {
                 const Icon = action.icon;
                 return (
                   <Link

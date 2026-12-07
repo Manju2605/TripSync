@@ -19,12 +19,16 @@ import {
   Link2,
   ExternalLink,
   Disc3,
+  MonitorUp,
+  MonitorOff,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers';
 import { sendNotifications } from '@/lib/notifications';
 import { generateJoinCode, getInitials, parseMediaSource } from '@/lib/utils';
+import { useScreenShare } from '@/components/watch-party/use-screen-share';
+import { ScreenShareStage } from '@/components/watch-party/screen-share-stage';
 import type {
   MusicQueueItem,
   MusicRoom,
@@ -85,6 +89,19 @@ export default function WatchPartyPage() {
   const playerRef = useRef<any>(null);
   const htmlMediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
   const [ytReady, setYtReady] = useState(false);
+
+  const {
+    isPresenting,
+    presenterName,
+    localStream,
+    remoteStream,
+    startScreenShare,
+    stopScreenShare,
+  } = useScreenShare({
+    roomId: currentRoom?.id,
+    userId: user?.id,
+    userName: profile?.full_name || 'Host',
+  });
 
   // Load official YouTube IFrame API
   useEffect(() => {
@@ -534,6 +551,9 @@ export default function WatchPartyPage() {
         .eq('room_id', currentRoom.id)
         .eq('user_id', user.id);
     }
+    if (isPresenting) {
+      stopScreenShare(true);
+    }
     try {
       playerRef.current?.destroy?.();
     } catch {
@@ -546,6 +566,8 @@ export default function WatchPartyPage() {
 
   if (currentRoom) {
     const isHost = currentRoom.host_id === user?.id;
+    const activeScreenStream = isPresenting ? localStream : remoteStream;
+
     return (
       <div className="space-y-6">
         {/* Room Header */}
@@ -570,6 +592,21 @@ export default function WatchPartyPage() {
           <div className="flex flex-wrap gap-2">
             <Button
               size="sm"
+              variant={isPresenting ? 'destructive' : 'accent'}
+              onClick={() => (isPresenting ? stopScreenShare(true) : startScreenShare())}
+            >
+              {isPresenting ? (
+                <>
+                  <MonitorOff className="h-4 w-4" /> Stop Screen Share
+                </>
+              ) : (
+                <>
+                  <MonitorUp className="h-4 w-4" /> Share Screen
+                </>
+              )}
+            </Button>
+            <Button
+              size="sm"
               variant="outline"
               onClick={() => {
                 navigator.clipboard.writeText(currentRoom.room_code);
@@ -592,6 +629,15 @@ export default function WatchPartyPage() {
         <div className="grid gap-6 lg:grid-cols-3">
           {/* Universal Media Player + Controls + Add Link */}
           <div className="space-y-5 lg:col-span-2">
+            {activeScreenStream && (
+              <ScreenShareStage
+                isPresenting={isPresenting}
+                presenterName={presenterName}
+                stream={activeScreenStream}
+                onStopSharing={() => stopScreenShare(true)}
+              />
+            )}
+
             <Card className="overflow-hidden">
               <div className="aspect-video w-full bg-black">
                 {!parsedCurrentMedia ? (

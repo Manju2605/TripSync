@@ -63,12 +63,155 @@ export function extractYouTubeId(urlOrId: string): string | null {
     }
     const v = url.searchParams.get('v');
     if (v && /^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
-    const match = url.pathname.match(/\/(embed|shorts|v)\/([a-zA-Z0-9_-]{11})/);
+    const match = url.pathname.match(/\/(embed|shorts|live|v)\/([a-zA-Z0-9_-]{11})/);
     if (match) return match[2];
   } catch {
     return null;
   }
   return null;
+}
+
+export type MediaSourceType = 'youtube' | 'audio' | 'video' | 'embed';
+
+export interface ParsedMediaSource {
+  type: MediaSourceType;
+  idOrUrl: string;
+  src: string;
+  title: string;
+  thumbnailUrl: string;
+  providerLabel: string;
+}
+
+/**
+ * Parses any media URL or YouTube ID into a playable Watch Party source
+ * (YouTube, Spotify, SoundCloud, Vimeo, Dailymotion, direct MP3/MP4/WebM, or generic embed).
+ */
+export function parseMediaSource(rawInput: string): ParsedMediaSource | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
+
+  const ytId = extractYouTubeId(trimmed);
+  if (ytId) {
+    return {
+      type: 'youtube',
+      idOrUrl: ytId,
+      src: ytId,
+      title: `YouTube Track (${ytId})`,
+      thumbnailUrl: `https://i.ytimg.com/vi/${ytId}/mqdefault.jpg`,
+      providerLabel: 'YouTube',
+    };
+  }
+
+  let normalized = trimmed;
+  if (!/^https?:\/\//i.test(normalized) && normalized.includes('.')) {
+    normalized = `https://${normalized}`;
+  }
+
+  let url: URL;
+  try {
+    url = new URL(normalized);
+  } catch {
+    return null;
+  }
+
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+
+  const pathname = url.pathname.toLowerCase();
+  const host = url.hostname.toLowerCase();
+  const fileName = decodeURIComponent(url.pathname.split('/').pop() || host);
+
+  // Direct audio files
+  if (/\.(mp3|wav|ogg|m4a|aac|flac|opus)$/i.test(pathname)) {
+    return {
+      type: 'audio',
+      idOrUrl: url.toString(),
+      src: url.toString(),
+      title: fileName || 'Audio Stream',
+      thumbnailUrl: '',
+      providerLabel: 'Audio',
+    };
+  }
+
+  // Direct video files
+  if (/\.(mp4|webm|mov|m4v|ogv|m3u8)$/i.test(pathname)) {
+    return {
+      type: 'video',
+      idOrUrl: url.toString(),
+      src: url.toString(),
+      title: fileName || 'Video Stream',
+      thumbnailUrl: '',
+      providerLabel: 'Video',
+    };
+  }
+
+  // Spotify
+  if (host.includes('spotify.com')) {
+    const spMatch = url.pathname.match(/\/(track|album|playlist|episode|show)\/([a-zA-Z0-9]+)/);
+    if (spMatch) {
+      return {
+        type: 'embed',
+        idOrUrl: url.toString(),
+        src: `https://open.spotify.com/embed/${spMatch[1]}/${spMatch[2]}?utm_source=generator`,
+        title: `Spotify ${spMatch[1].charAt(0).toUpperCase() + spMatch[1].slice(1)}`,
+        thumbnailUrl: '',
+        providerLabel: 'Spotify',
+      };
+    }
+  }
+
+  // SoundCloud
+  if (host.includes('soundcloud.com')) {
+    return {
+      type: 'embed',
+      idOrUrl: url.toString(),
+      src: `https://w.soundcloud.com/player/?url=${encodeURIComponent(
+        url.toString()
+      )}&auto_play=true&visual=true`,
+      title: fileName && fileName !== '/' ? fileName.replace(/-/g, ' ') : 'SoundCloud Track',
+      thumbnailUrl: '',
+      providerLabel: 'SoundCloud',
+    };
+  }
+
+  // Vimeo
+  if (host.includes('vimeo.com')) {
+    const vimeoId = url.pathname.replace(/^\/+/, '').split('/')[0];
+    if (/^\d+$/.test(vimeoId)) {
+      return {
+        type: 'embed',
+        idOrUrl: url.toString(),
+        src: `https://player.vimeo.com/video/${vimeoId}?autoplay=1`,
+        title: `Vimeo Video (${vimeoId})`,
+        thumbnailUrl: '',
+        providerLabel: 'Vimeo',
+      };
+    }
+  }
+
+  // Dailymotion
+  if (host.includes('dailymotion.com') || host.includes('dai.ly')) {
+    const dmMatch = url.pathname.match(/\/(?:video\/)?([a-zA-Z0-9]+)/);
+    if (dmMatch) {
+      return {
+        type: 'embed',
+        idOrUrl: url.toString(),
+        src: `https://www.dailymotion.com/embed/video/${dmMatch[1]}?autoplay=1`,
+        title: `Dailymotion (${dmMatch[1]})`,
+        thumbnailUrl: '',
+        providerLabel: 'Dailymotion',
+      };
+    }
+  }
+
+  // Any other valid HTTP/HTTPS link
+  return {
+    type: 'embed',
+    idOrUrl: url.toString(),
+    src: url.toString(),
+    title: fileName && fileName !== '/' ? fileName : host,
+    thumbnailUrl: '',
+    providerLabel: host.replace(/^www\./, ''),
+  };
 }
 
 export function formatFileSize(bytes: number): string {

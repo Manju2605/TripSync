@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
   Music,
@@ -17,12 +17,14 @@ import {
   XCircle,
   Loader2,
   Link2,
+  ExternalLink,
+  Disc3,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers';
 import { sendNotifications } from '@/lib/notifications';
-import { extractYouTubeId, generateJoinCode, getInitials } from '@/lib/utils';
+import { generateJoinCode, getInitials, parseMediaSource } from '@/lib/utils';
 import type {
   MusicQueueItem,
   MusicRoom,
@@ -70,18 +72,19 @@ export default function WatchPartyPage() {
   const [creating, setCreating] = useState(false);
 
   // Add Song / Search
-  const [ytUrlInput, setYtUrlInput] = useState('');
+  const [mediaUrlInput, setMediaUrlInput] = useState('');
+  const [customTitleInput, setCustomTitleInput] = useState('');
   const [ytSearchQuery, setYtSearchQuery] = useState('');
   const [ytResults, setYtResults] = useState<YouTubeSearchResult[]>([]);
   const [searchingYt, setSearchingYt] = useState(false);
   const [chatInput, setChatInput] = useState('');
 
-  // YouTube IFrame Player
+  // Players
   const playerContainerRef = useRef<HTMLDivElement | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const playerRef = useRef<any>(null);
+  const htmlMediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
   const [ytReady, setYtReady] = useState(false);
-  const suppressSyncRef = useRef(false);
 
   // Load official YouTube IFrame API
   useEffect(() => {
@@ -101,6 +104,11 @@ export default function WatchPartyPage() {
       setYtReady(true);
     };
   }, []);
+
+  const parsedCurrentMedia = useMemo(() => {
+    if (!currentRoom?.current_video_id) return null;
+    return parseMediaSource(currentRoom.current_video_id);
+  }, [currentRoom?.current_video_id]);
 
   const loadTripsAndRooms = useCallback(async () => {
     if (!user || !isSupabaseConfigured()) return;
@@ -206,17 +214,43 @@ export default function WatchPartyPage() {
     };
   }, [currentRoom?.id, loadRoomState]);
 
-  // Sync YouTube Player with room state using timestamp-based drift correction
+  // Sync YouTube Player OR HTML5 Audio/Video Player with room state
   useEffect(() => {
-    if (!ytReady || !currentRoom?.current_video_id || !playerContainerRef.current) return;
+    if (!currentRoom || !parsedCurrentMedia) return;
 
-    const videoId = currentRoom.current_video_id;
     const expectedPos =
       currentRoom.playback_status === 'playing'
         ? currentRoom.playback_position +
           (Date.now() - new Date(currentRoom.playback_updated_at).getTime()) / 1000
         : currentRoom.playback_position;
 
+    if (parsedCurrentMedia.type !== 'youtube') {
+      // Clean up YouTube player if switching away from YouTube
+      if (playerRef.current) {
+        playerRef.current.destroy?.();
+        playerRef.current = null;
+      }
+
+      const mediaEl = htmlMediaRef.current;
+      if (
+        mediaEl &&
+        (parsedCurrentMedia.type === 'audio' || parsedCurrentMedia.type === 'video')
+      ) {
+        if (Math.abs(mediaEl.currentTime - expectedPos) > 1.8) {
+          mediaEl.currentTime = Math.max(0, expectedPos);
+        }
+        if (currentRoom.playback_status === 'playing') {
+          mediaEl.play().catch(() => {});
+        } else {
+          mediaEl.pause();
+        }
+      }
+      return;
+    }
+
+    if (!ytReady || !playerContainerRef.current) return;
+
+    const videoId = parsedCurrentMedia.src;
     if (!playerRef.current) {
       playerRef.current = new window.YT.Player(playerContainerRef.current, {
         height: '360',
@@ -252,18 +286,15 @@ export default function WatchPartyPage() {
       }
     }
 
-    suppressSyncRef.current = true;
     if (currentRoom.playback_status === 'playing') {
       player.playVideo?.();
     } else {
       player.pauseVideo?.();
     }
-    setTimeout(() => {
-      suppressSyncRef.current = false;
-    }, 400);
   }, [
     ytReady,
-    currentRoom?.current_video_id,
+    parsedCurrentMedia,
+    currentRoom,
     currentRoom?.playback_status,
     currentRoom?.playback_position,
     currentRoom?.playback_updated_at,
@@ -326,8 +357,18 @@ export default function WatchPartyPage() {
     if (!user) return;
     const supabase = createClient();
     const query = isCode
-      ? supabase.from('music_rooms').select('*').eq('room_code', roomIdOrCode.trim().toUpperCase()).eq('is_active', true).single()
-      : supabase.from('music_rooms').select('*').eq('id', roomIdOrCode).eq('is_active', true).single();
+      ? supabase
+          .from('music_rooms')
+          .select('*')
+          .eq('room_code', roomIdOrCode.trim().toUpperCase())
+          .eq('is_active', true)
+          .single()
+      : supabase
+          .from('music_rooms')
+          .select('*')
+          .eq('id', roomIdOrCode)
+          .eq('is_active', true)
+          .single();
 
     const { data: room, error } = await query;
     if (error || !room) {
@@ -343,7 +384,11 @@ export default function WatchPartyPage() {
 
   const handleSyncPlayback = async (status: 'playing' | 'paused') => {
     if (!currentRoom) return;
-    const pos = playerRef.current?.getCurrentTime?.() ?? currentRoom.playback_position ?? 0;
+    const pos =
+      parsedCurrentMedia?.type === 'youtube'
+        ? playerRef.current?.getCurrentTime?.() ?? currentRoom.playback_position ?? 0
+        : htmlMediaRef.current?.currentTime ?? currentRoom.playback_position ?? 0;
+
     const supabase = createClient();
     await supabase
       .from('music_rooms')
@@ -355,8 +400,8 @@ export default function WatchPartyPage() {
       .eq('id', currentRoom.id);
   };
 
-  const handlePlayOrQueueVideo = async (
-    videoId: string,
+  const handlePlayOrQueueMedia = async (
+    idOrUrl: string,
     title: string,
     thumbnailUrl?: string,
     playImmediately = false
@@ -368,9 +413,9 @@ export default function WatchPartyPage() {
       await supabase
         .from('music_rooms')
         .update({
-          current_video_id: videoId,
+          current_video_id: idOrUrl,
           current_video_title: title,
-          current_video_thumbnail: thumbnailUrl || `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,
+          current_video_thumbnail: thumbnailUrl || null,
           playback_status: 'playing',
           playback_position: 0,
           playback_updated_at: new Date().toISOString(),
@@ -380,9 +425,9 @@ export default function WatchPartyPage() {
     } else {
       await supabase.from('music_queue').insert({
         room_id: currentRoom.id,
-        video_id: videoId,
+        video_id: idOrUrl,
         title,
-        thumbnail_url: thumbnailUrl || `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,
+        thumbnail_url: thumbnailUrl || null,
         added_by: user.id,
         position: queue.length,
       });
@@ -390,15 +435,19 @@ export default function WatchPartyPage() {
     }
   };
 
-  const handleAddUrl = async (e: React.FormEvent) => {
+  const handleAddMediaUrl = async (e: React.FormEvent, playNow = false) => {
     e.preventDefault();
-    const vid = extractYouTubeId(ytUrlInput);
-    if (!vid) {
-      toast.error('Please enter a valid YouTube URL or 11-character video ID.');
+    const parsed = parseMediaSource(mediaUrlInput);
+    if (!parsed) {
+      toast.error(
+        'Please enter a valid media link (YouTube, Spotify, SoundCloud, Vimeo, MP3/MP4, or any https:// URL).'
+      );
       return;
     }
-    await handlePlayOrQueueVideo(vid, `YouTube Track (${vid})`);
-    setYtUrlInput('');
+    const finalTitle = customTitleInput.trim() || parsed.title;
+    await handlePlayOrQueueMedia(parsed.idOrUrl, finalTitle, parsed.thumbnailUrl, playNow);
+    setMediaUrlInput('');
+    setCustomTitleInput('');
   };
 
   const handleSearchYouTube = async (e: React.FormEvent) => {
@@ -423,7 +472,7 @@ export default function WatchPartyPage() {
     const next = queue[0];
     const supabase = createClient();
     await supabase.from('music_queue').update({ is_played: true }).eq('id', next.id);
-    await handlePlayOrQueueVideo(next.video_id, next.title, next.thumbnail_url || undefined, true);
+    await handlePlayOrQueueMedia(next.video_id, next.title, next.thumbnail_url || undefined, true);
   };
 
   const handleSendChat = async (e: React.FormEvent) => {
@@ -503,49 +552,116 @@ export default function WatchPartyPage() {
         </div>
 
         <div className="grid gap-6 lg:grid-cols-3">
-          {/* Official YouTube Player + Controls + Search */}
+          {/* Universal Media Player + Controls + Add Link */}
           <div className="space-y-5 lg:col-span-2">
             <Card className="overflow-hidden">
               <div className="aspect-video w-full bg-black">
-                {currentRoom.current_video_id ? (
-                  <div ref={playerContainerRef} className="h-full w-full" />
-                ) : (
-                  <div className="flex h-full flex-col items-center justify-center text-white/70">
+                {!parsedCurrentMedia ? (
+                  <div className="flex h-full flex-col items-center justify-center px-6 text-center text-white/70">
                     <Music className="mb-2 h-10 w-10" />
-                    <p className="text-sm">Paste a YouTube URL or search below to start listening</p>
+                    <p className="text-sm">
+                      Paste any link (YouTube, Spotify, SoundCloud, Vimeo, MP3/MP4, or any URL)
+                      below to start listening together
+                    </p>
                   </div>
+                ) : parsedCurrentMedia.type === 'youtube' ? (
+                  <div ref={playerContainerRef} className="h-full w-full" />
+                ) : parsedCurrentMedia.type === 'video' ? (
+                  <video
+                    ref={(el) => {
+                      htmlMediaRef.current = el;
+                    }}
+                    src={parsedCurrentMedia.src}
+                    controls
+                    playsInline
+                    className="h-full w-full bg-black"
+                  />
+                ) : parsedCurrentMedia.type === 'audio' ? (
+                  <div className="flex h-full flex-col items-center justify-center gap-5 bg-gradient-to-br from-slate-900 via-primary to-slate-900 p-8 text-white">
+                    <div className="flex h-20 w-20 items-center justify-center rounded-full bg-white/10 shadow-lg">
+                      <Disc3
+                        className={`h-10 w-10 text-sky ${
+                          currentRoom.playback_status === 'playing' ? 'animate-spin' : ''
+                        }`}
+                      />
+                    </div>
+                    <p className="max-w-md truncate text-center text-base font-semibold">
+                      {currentRoom.current_video_title || parsedCurrentMedia.title}
+                    </p>
+                    <audio
+                      ref={(el) => {
+                        htmlMediaRef.current = el;
+                      }}
+                      src={parsedCurrentMedia.src}
+                      controls
+                      className="w-full max-w-md"
+                    />
+                  </div>
+                ) : (
+                  <iframe
+                    key={parsedCurrentMedia.src}
+                    src={parsedCurrentMedia.src}
+                    title={currentRoom.current_video_title || parsedCurrentMedia.title}
+                    className="h-full w-full border-0 bg-background"
+                    allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+                    allowFullScreen
+                  />
                 )}
               </div>
+
               <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-semibold">
-                    {currentRoom.current_video_title || 'No track selected'}
-                  </p>
+                  <div className="flex items-center gap-2">
+                    <p className="truncate font-semibold">
+                      {currentRoom.current_video_title || 'No track selected'}
+                    </p>
+                    {parsedCurrentMedia && (
+                      <Badge variant="outline" className="shrink-0 text-[10px]">
+                        {parsedCurrentMedia.providerLabel}
+                      </Badge>
+                    )}
+                  </div>
                   <p className="text-xs text-muted-foreground capitalize">
-                    Status: {currentRoom.playback_status} (Synced via YouTube IFrame API)
+                    Status: {currentRoom.playback_status}
+                    {parsedCurrentMedia?.type === 'embed'
+                      ? ' · Embedded player (open source if site restricts framing)'
+                      : ' · Real-time synchronized playback'}
                   </p>
                 </div>
-                <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    variant={currentRoom.playback_status === 'playing' ? 'outline' : 'accent'}
-                    onClick={() =>
-                      handleSyncPlayback(
-                        currentRoom.playback_status === 'playing' ? 'paused' : 'playing'
-                      )
-                    }
-                    disabled={!currentRoom.current_video_id}
-                  >
-                    {currentRoom.playback_status === 'playing' ? (
-                      <>
-                        <Pause className="h-4 w-4" /> Pause for All
-                      </>
-                    ) : (
-                      <>
-                        <Play className="h-4 w-4" /> Play for All
-                      </>
-                    )}
-                  </Button>
+
+                <div className="flex flex-wrap gap-2">
+                  {(parsedCurrentMedia?.type === 'youtube' ||
+                    parsedCurrentMedia?.type === 'audio' ||
+                    parsedCurrentMedia?.type === 'video') && (
+                    <Button
+                      size="sm"
+                      variant={currentRoom.playback_status === 'playing' ? 'outline' : 'accent'}
+                      onClick={() =>
+                        handleSyncPlayback(
+                          currentRoom.playback_status === 'playing' ? 'paused' : 'playing'
+                        )
+                      }
+                    >
+                      {currentRoom.playback_status === 'playing' ? (
+                        <>
+                          <Pause className="h-4 w-4" /> Pause for All
+                        </>
+                      ) : (
+                        <>
+                          <Play className="h-4 w-4" /> Play for All
+                        </>
+                      )}
+                    </Button>
+                  )}
+
+                  {parsedCurrentMedia && parsedCurrentMedia.type !== 'youtube' && (
+                    <Button size="sm" variant="outline" asChild>
+                      <a href={parsedCurrentMedia.idOrUrl} target="_blank" rel="noreferrer">
+                        <ExternalLink className="h-4 w-4" /> Open Link
+                      </a>
+                    </Button>
+                  )}
+
                   <Button
                     size="sm"
                     variant="outline"
@@ -558,26 +674,45 @@ export default function WatchPartyPage() {
               </CardContent>
             </Card>
 
-            {/* Paste YouTube URL or Search */}
+            {/* Paste Any Media URL or Search YouTube */}
             <Card>
               <CardHeader className="pb-3">
-                <CardTitle className="text-base">Add Music to Watch Party</CardTitle>
+                <CardTitle className="text-base">Add Any Link or Music to Watch Party</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
-                <form onSubmit={handleAddUrl} className="flex gap-2">
-                  <div className="relative flex-1">
-                    <Link2 className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <form onSubmit={(e) => handleAddMediaUrl(e, false)} className="space-y-2.5">
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <div className="relative flex-1">
+                      <Link2 className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                      <Input
+                        placeholder="Paste any link (YouTube, Spotify, SoundCloud, Vimeo, MP3/MP4, or any URL)"
+                        value={mediaUrlInput}
+                        onChange={(e) => setMediaUrlInput(e.target.value)}
+                        className="pl-9"
+                      />
+                    </div>
                     <Input
-                      placeholder="Paste YouTube URL (e.g. https://youtu.be/...)"
-                      value={ytUrlInput}
-                      onChange={(e) => setYtUrlInput(e.target.value)}
-                      className="pl-9"
+                      placeholder="Custom title (optional)"
+                      value={customTitleInput}
+                      onChange={(e) => setCustomTitleInput(e.target.value)}
+                      className="sm:w-44"
                     />
                   </div>
-                  <Button type="submit">Add</Button>
+                  <div className="flex gap-2">
+                    <Button type="submit" variant="outline" disabled={!mediaUrlInput.trim()}>
+                      <Plus className="h-4 w-4" /> Add to Queue
+                    </Button>
+                    <Button
+                      type="button"
+                      disabled={!mediaUrlInput.trim()}
+                      onClick={(e) => handleAddMediaUrl(e, true)}
+                    >
+                      <Play className="h-4 w-4" /> Play Now
+                    </Button>
+                  </div>
                 </form>
 
-                <form onSubmit={handleSearchYouTube} className="flex gap-2">
+                <form onSubmit={handleSearchYouTube} className="flex gap-2 border-t pt-4">
                   <div className="relative flex-1">
                     <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                     <Input
@@ -615,7 +750,7 @@ export default function WatchPartyPage() {
                           size="sm"
                           variant="outline"
                           onClick={() =>
-                            handlePlayOrQueueVideo(item.videoId, item.title, item.thumbnailUrl)
+                            handlePlayOrQueueMedia(item.videoId, item.title, item.thumbnailUrl)
                           }
                         >
                           <Plus className="h-3.5 w-3.5" />
@@ -638,7 +773,7 @@ export default function WatchPartyPage() {
               <CardContent className="max-h-60 space-y-2 overflow-y-auto">
                 {queue.length === 0 ? (
                   <p className="py-4 text-center text-xs text-muted-foreground">
-                    Queue is empty. Add songs to keep the vibe going!
+                    Queue is empty. Add any link or song to keep the vibe going!
                   </p>
                 ) : (
                   queue.map((q) => (
@@ -652,18 +787,41 @@ export default function WatchPartyPage() {
                           Added by {q.adder?.full_name || 'Member'}
                         </p>
                       </div>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="h-7 w-7 text-destructive"
-                        onClick={async () => {
-                          const supabase = createClient();
-                          await supabase.from('music_queue').delete().eq('id', q.id);
-                          loadRoomState(currentRoom.id);
-                        }}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-7 w-7 text-accent"
+                          title="Play now"
+                          onClick={async () => {
+                            const supabase = createClient();
+                            await supabase
+                              .from('music_queue')
+                              .update({ is_played: true })
+                              .eq('id', q.id);
+                            await handlePlayOrQueueMedia(
+                              q.video_id,
+                              q.title,
+                              q.thumbnail_url || undefined,
+                              true
+                            );
+                          }}
+                        >
+                          <Play className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-7 w-7 text-destructive"
+                          onClick={async () => {
+                            const supabase = createClient();
+                            await supabase.from('music_queue').delete().eq('id', q.id);
+                            loadRoomState(currentRoom.id);
+                          }}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
                     </div>
                   ))
                 )}
@@ -739,8 +897,8 @@ export default function WatchPartyPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight">TripSync Watch Party</h1>
         <p className="text-sm text-muted-foreground">
-          Listen to YouTube music videos together in real-time synchronization using the official
-          YouTube player.
+          Listen and watch together using YouTube, Spotify, SoundCloud, Vimeo, direct MP3/MP4
+          links, or any shared media URL.
         </p>
       </div>
 

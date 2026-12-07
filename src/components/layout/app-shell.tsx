@@ -175,6 +175,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
               <span className="font-bold">TripSync</span>
             </Link>
+            <p className="hidden items-center gap-2 text-sm font-medium text-muted-foreground lg:flex">
+              <span className="h-2 w-2 rounded-full bg-sky" aria-hidden="true" />
+              <span>Your journeys, perfectly in sync.</span>
+            </p>
           </div>
 
           <div className="flex items-center gap-2">

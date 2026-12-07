@@ -21,6 +21,7 @@ import {
   Disc3,
   MonitorUp,
   MonitorOff,
+  RotateCcw,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
@@ -92,6 +93,7 @@ export default function WatchPartyPage() {
 
   const {
     isPresenting,
+    presenterId,
     presenterName,
     localStream,
     remoteStream,
@@ -148,7 +150,19 @@ export default function WatchPartyPage() {
       .select('*, host:profiles!music_rooms_host_id_fkey(*)')
       .eq('is_active', true)
       .order('created_at', { ascending: false });
-    if (roomsData) setActiveRooms(roomsData as MusicRoom[]);
+    if (roomsData) {
+      setActiveRooms(roomsData as MusicRoom[]);
+      // Auto-rejoin & refresh if user was already in an active room and navigated back
+      const { data: myRoomMem } = await supabase
+        .from('music_room_members')
+        .select('room_id')
+        .eq('user_id', user.id)
+        .limit(1)
+        .maybeSingle();
+      if (myRoomMem?.room_id && roomsData.some((r) => r.id === myRoomMem.room_id)) {
+        loadRoomState(myRoomMem.room_id);
+      }
+    }
   }, [user]);
 
   const loadRoomState = useCallback(async (roomId: string) => {
@@ -550,6 +564,19 @@ export default function WatchPartyPage() {
         .delete()
         .eq('room_id', currentRoom.id)
         .eq('user_id', user.id);
+
+      if (roomMembers.length <= 1) {
+        await supabase
+          .from('music_rooms')
+          .update({
+            current_video_id: null,
+            current_video_title: null,
+            current_video_thumbnail: null,
+            playback_status: 'paused',
+            playback_position: 0,
+          })
+          .eq('id', currentRoom.id);
+      }
     }
     if (isPresenting) {
       stopScreenShare(true);
@@ -629,9 +656,10 @@ export default function WatchPartyPage() {
         <div className="grid gap-6 lg:grid-cols-3">
           {/* Universal Media Player + Controls + Add Link */}
           <div className="space-y-5 lg:col-span-2">
-            {activeScreenStream && (
+            {(activeScreenStream || presenterId) && (
               <ScreenShareStage
                 isPresenting={isPresenting}
+                presenterId={presenterId}
                 presenterName={presenterName}
                 stream={activeScreenStream}
                 onStopSharing={() => stopScreenShare(true)}
@@ -754,6 +782,36 @@ export default function WatchPartyPage() {
                   >
                     <SkipForward className="h-4 w-4" /> Next
                   </Button>
+
+                  {currentRoom.current_video_id && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      title="Clear current track"
+                      onClick={async () => {
+                        const supabase = createClient();
+                        try {
+                          playerRef.current?.destroy?.();
+                        } catch {
+                          // Ignore
+                        }
+                        playerRef.current = null;
+                        await supabase
+                          .from('music_rooms')
+                          .update({
+                            current_video_id: null,
+                            current_video_title: null,
+                            current_video_thumbnail: null,
+                            playback_status: 'paused',
+                            playback_position: 0,
+                          })
+                          .eq('id', currentRoom.id);
+                        toast.info('Player cleared.');
+                      }}
+                    >
+                      <RotateCcw className="h-4 w-4" /> Clear
+                    </Button>
+                  )}
                 </div>
               </CardContent>
             </Card>

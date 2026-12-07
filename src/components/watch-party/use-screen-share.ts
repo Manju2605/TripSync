@@ -8,6 +8,8 @@ const ICE_SERVERS: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
   ],
 };
 
@@ -28,8 +30,11 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
   const channelRef = useRef<any>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const isPresentingRef = useRef(false);
+  const presenterIdRef = useRef<string | null>(null);
   const presenterPeersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const viewerPeerRef = useRef<RTCPeerConnection | null>(null);
+  const pendingViewerIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const pendingPresenterIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
 
   const cleanupViewerPeer = useCallback(() => {
     try {
@@ -38,6 +43,7 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
       // Ignore close errors
     }
     viewerPeerRef.current = null;
+    pendingViewerIceRef.current = [];
     setRemoteStream(null);
   }, []);
 
@@ -55,12 +61,17 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
         }
       });
       presenterPeersRef.current.clear();
+      pendingPresenterIceRef.current.clear();
 
       isPresentingRef.current = false;
       setIsPresenting(false);
       setLocalStream(null);
-      setPresenterId((prev) => (prev === userId ? null : prev));
-      setPresenterName((prev) => (presenterId === userId ? null : prev));
+
+      if (presenterIdRef.current === userId) {
+        presenterIdRef.current = null;
+        setPresenterId(null);
+        setPresenterName(null);
+      }
 
       if (notify && channelRef.current && userId) {
         channelRef.current.send({
@@ -70,7 +81,7 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
         });
       }
     },
-    [userId, presenterId]
+    [userId]
   );
 
   const createOfferForViewer = useCallback(
@@ -90,6 +101,7 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
 
       const pc = new RTCPeerConnection(ICE_SERVERS);
       presenterPeersRef.current.set(viewerId, pc);
+      pendingPresenterIceRef.current.set(viewerId, []);
 
       stream.getTracks().forEach((track) => {
         pc.addTrack(track, stream);
@@ -133,17 +145,16 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
         audio: true,
       });
 
-      // Clean up any viewer connection if user starts presenting
       cleanupViewerPeer();
 
       localStreamRef.current = stream;
       isPresentingRef.current = true;
+      presenterIdRef.current = userId;
       setLocalStream(stream);
       setIsPresenting(true);
       setPresenterId(userId);
       setPresenterName(userName);
 
-      // Handle native browser "Stop sharing" button
       const videoTrack = stream.getVideoTracks()[0];
       if (videoTrack) {
         videoTrack.onended = () => {
@@ -180,6 +191,7 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
     channel
       .on('broadcast', { event: 'presenter-started' }, ({ payload }) => {
         if (!payload?.presenterId || payload.presenterId === userId) return;
+        presenterIdRef.current = payload.presenterId;
         setPresenterId(payload.presenterId);
         setPresenterName(payload.presenterName || 'Room Member');
         toast.info(`${payload.presenterName || 'Someone'} started sharing their screen.`);
@@ -192,6 +204,7 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
       .on('broadcast', { event: 'presenter-stopped' }, ({ payload }) => {
         if (payload?.presenterId) {
           cleanupViewerPeer();
+          presenterIdRef.current = null;
           setPresenterId(null);
           setPresenterName(null);
         }
@@ -207,11 +220,14 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
 
         const pc = new RTCPeerConnection(ICE_SERVERS);
         viewerPeerRef.current = pc;
+        const inboundStream = new MediaStream();
 
         pc.ontrack = (event) => {
-          const [stream] = event.streams;
-          if (stream) {
-            setRemoteStream(stream);
+          if (event.streams && event.streams[0]) {
+            setRemoteStream(event.streams[0]);
+          } else if (event.track) {
+            inboundStream.addTrack(event.track);
+            setRemoteStream(new MediaStream(inboundStream.getTracks()));
           }
         };
 
@@ -227,6 +243,11 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
 
         try {
           await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+          for (const cand of pendingViewerIceRef.current) {
+            await pc.addIceCandidate(new RTCIceCandidate(cand));
+          }
+          pendingViewerIceRef.current = [];
+
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
           channel.send({
@@ -244,6 +265,11 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
         if (pc) {
           try {
             await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+            const queued = pendingPresenterIceRef.current.get(payload.from) || [];
+            for (const cand of queued) {
+              await pc.addIceCandidate(new RTCIceCandidate(cand));
+            }
+            pendingPresenterIceRef.current.set(payload.from, []);
           } catch {
             // Ignore
           }
@@ -251,20 +277,34 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
       })
       .on('broadcast', { event: 'ice-candidate' }, async ({ payload }) => {
         if (!payload || payload.to !== userId || !payload.candidate) return;
-        const targetPc = isPresentingRef.current
-          ? presenterPeersRef.current.get(payload.from)
-          : viewerPeerRef.current;
-        if (targetPc) {
-          try {
-            await targetPc.addIceCandidate(new RTCIceCandidate(payload.candidate));
-          } catch {
-            // Ignore late ICE candidates
+        if (isPresentingRef.current) {
+          const pc = presenterPeersRef.current.get(payload.from);
+          if (pc && pc.remoteDescription) {
+            try {
+              await pc.addIceCandidate(new RTCIceCandidate(payload.candidate));
+            } catch {
+              // Ignore
+            }
+          } else {
+            const q = pendingPresenterIceRef.current.get(payload.from) || [];
+            q.push(payload.candidate);
+            pendingPresenterIceRef.current.set(payload.from, q);
+          }
+        } else {
+          const pc = viewerPeerRef.current;
+          if (pc && pc.remoteDescription) {
+            try {
+              await pc.addIceCandidate(new RTCIceCandidate(payload.candidate));
+            } catch {
+              // Ignore
+            }
+          } else {
+            pendingViewerIceRef.current.push(payload.candidate);
           }
         }
       })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
-          // Announce readiness in case a presenter is already sharing
           channel.send({
             type: 'broadcast',
             event: 'viewer-ready',

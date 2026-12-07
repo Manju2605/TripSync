@@ -28,6 +28,7 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { Skeleton } from '@/components/ui/skeleton';
 import { EmptyState } from '@/components/ui/empty-state';
+import { TripGroupChat } from '@/components/dashboard/trip-group-chat';
 
 export default function DashboardPage() {
   const { user, profile } = useAuth();
@@ -352,34 +353,38 @@ export default function DashboardPage() {
           )}
         </div>
 
-        {/* Recent Activities */}
-        <Card className="h-fit">
-          <CardHeader className="pb-3">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Activity className="h-4 w-4 text-sky" />
-              Recent Activities
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            {activities.length === 0 ? (
-              <p className="py-6 text-center text-xs text-muted-foreground">
-                Recent trip updates, expenses, and uploads will appear here.
-              </p>
-            ) : (
-              <div className="space-y-3.5">
-                {activities.map((act) => (
-                  <div key={act.id} className="flex items-start gap-3 border-b pb-3 last:border-0 last:pb-0">
-                    <div className="mt-1 h-2 w-2 shrink-0 rounded-full bg-accent" />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-semibold">{act.title}</p>
-                      <p className="text-xs text-muted-foreground line-clamp-2">{act.message}</p>
+        {/* Trip Group Chat & Recent Activities */}
+        <div className="space-y-6">
+          <TripGroupChat trips={trips} />
+
+          <Card className="h-fit">
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Activity className="h-4 w-4 text-sky" />
+                Recent Activities
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              {activities.length === 0 ? (
+                <p className="py-6 text-center text-xs text-muted-foreground">
+                  Recent trip updates, expenses, and uploads will appear here.
+                </p>
+              ) : (
+                <div className="space-y-3.5">
+                  {activities.map((act) => (
+                    <div key={act.id} className="flex items-start gap-3 border-b pb-3 last:border-0 last:pb-0">
+                      <div className="mt-1 h-2 w-2 shrink-0 rounded-full bg-accent" />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold">{act.title}</p>
+                        <p className="text-xs text-muted-foreground line-clamp-2">{act.message}</p>
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
       </div>
     </div>
   );

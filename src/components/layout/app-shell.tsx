@@ -34,6 +34,7 @@ import { useAuth } from '@/components/providers';
 import { BrandLogo } from '@/components/layout/brand-logo';
 import { CommandSearch } from '@/components/layout/command-search';
 import { NotificationBell } from '@/components/layout/notification-bell';
+import { SyncyWidget } from '@/components/syncy/SyncyWidget';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import {
@@ -387,6 +388,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           );
         })}
       </nav>
+
+      {/* Global Syncy AI Travel Companion */}
+      <SyncyWidget />
     </div>
   );
 }

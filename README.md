@@ -18,6 +18,7 @@ TripSync is a production-quality, full-stack collaborative travel management pla
 7. **Collaborative Itinerary** — Day-by-day planner with `@dnd-kit` drag-and-drop reordering, member place suggestion approvals, estimated cost rollups, and daily Google Maps routes.
 8. **TripSync Watch Party** — Synchronized music listening rooms powered by the official YouTube IFrame Player API, timestamp-based drift correction, shared queue, and real-time room chat.
 9. **Real-Time Notifications** — In-app notification bell and notification center powered by Supabase Realtime.
+10. **Syncy AI Travel Companion** — Floating AI travel buddy integrated across authenticated pages with real TripSync context awareness, tool-calling, expense splitting, What-If budget simulator, and confirmation-gated database actions.
 
 ---
 
@@ -48,6 +49,11 @@ Required variables:
 | `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | Google Maps JavaScript API key |
 | `GOOGLE_PLACES_API_KEY` | Server-side Google Places & Geocoding API key |
 | `YOUTUBE_API_KEY` | Optional YouTube Data API v3 key |
+| `SYNCY_AI_PROVIDER` | AI provider selector (`auto`, `gemini`, or `openai`) |
+| `GEMINI_API_KEY` | Server-only Google Gemini API key for Syncy |
+| `GEMINI_MODEL` | Optional Gemini model override (default `gemini-2.5-flash`) |
+| `OPENAI_API_KEY` | Optional server-only OpenAI API key for Syncy |
+| `OPENAI_MODEL` | Optional OpenAI model override (default `gpt-4o-mini`) |
 | `NEXT_PUBLIC_APP_URL` | Application URL (e.g., `http://localhost:3000`) |
 
 ---

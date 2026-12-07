@@ -175,9 +175,9 @@ export default function DashboardPage() {
   ];
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       {/* Welcome Banner */}
-      <div className="flex flex-col justify-between gap-4 rounded-2xl bg-gradient-to-r from-primary via-primary/95 to-sky-900 p-6 text-white shadow-md sm:flex-row sm:items-center sm:p-8">
+      <div className="flex flex-col justify-between gap-4 rounded-2xl bg-gradient-to-r from-primary via-primary/95 to-sky-900 p-6 text-white shadow-md sm:flex-row sm:items-center sm:p-7">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-sky-300">
             TripSync Command Center
@@ -266,11 +266,11 @@ export default function DashboardPage() {
       )}
 
       {/* Quick Actions */}
-      <section>
-        <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+      <section className="space-y-3">
+        <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
           Quick Actions
         </h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
           {quickActions.map((action) => {
             const Icon = action.icon;
             return (
@@ -290,7 +290,7 @@ export default function DashboardPage() {
       </section>
 
       {/* Main Two-Column Section: Upcoming Trips & Recent Activity */}
-      <div className="grid gap-6 lg:grid-cols-3">
+      <div className="grid items-start gap-6 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-semibold">Upcoming &amp; Active Trips</h2>
@@ -384,7 +384,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Overall Trip Expenses Pie Chart & Recent Activities */}
-        <div className="space-y-6">
+        <div className="space-y-4">
           <Card className="h-fit">
             <CardHeader className="pb-2">
               <CardTitle className="flex items-center gap-2 text-base">

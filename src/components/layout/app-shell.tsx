@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { SIDEBAR_NAV_ITEMS } from '@/constants';
 import { useAuth } from '@/components/providers';
+import { BrandLogo } from '@/components/layout/brand-logo';
 import { NotificationBell } from '@/components/layout/notification-bell';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -86,16 +87,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
       >
         <div className="flex h-16 items-center justify-between border-b px-4">
-          <Link href="/dashboard" className="flex items-center gap-2.5 overflow-hidden">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
-              <Compass className="h-5 w-5" />
-            </div>
-            {!collapsed && (
-              <span className="text-lg font-bold tracking-tight whitespace-nowrap">
-                Trip<span className="text-sky">Sync</span>
-              </span>
-            )}
-          </Link>
+          <BrandLogo href="/dashboard" size="md" showWordmark={!collapsed} />
           <button
             onClick={() => setCollapsed((c) => !c)}
             className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -169,16 +161,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <Menu className="h-5 w-5" />
             </Button>
-            <Link href="/dashboard" className="flex items-center gap-2 lg:hidden">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                <Compass className="h-4 w-4" />
-              </div>
-              <span className="font-bold">TripSync</span>
-            </Link>
-            <p className="hidden items-center gap-2 text-sm font-medium text-muted-foreground lg:flex">
-              <span className="h-2 w-2 rounded-full bg-sky" aria-hidden="true" />
-              <span>Your journeys, perfectly in sync.</span>
-            </p>
+            <BrandLogo href="/dashboard" size="sm" className="lg:hidden" />
           </div>
 
           <div className="flex items-center gap-2">
@@ -225,7 +208,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </header>
 
         {/* Page Content */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8">
+        <main className="flex-1 p-4 sm:p-6">
           <motion.div
             key={pathname}
             initial={{ opacity: 0, y: 6 }}
@@ -257,12 +240,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               className="fixed inset-y-0 left-0 flex w-72 flex-col bg-card shadow-xl"
             >
               <div className="flex h-16 items-center justify-between border-b px-4">
-                <div className="flex items-center gap-2">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                    <Compass className="h-4 w-4" />
-                  </div>
-                  <span className="text-lg font-bold">TripSync</span>
-                </div>
+                <BrandLogo href="/dashboard" size="sm" />
                 <Button
                   variant="ghost"
                   size="icon"

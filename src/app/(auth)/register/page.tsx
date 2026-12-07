@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Compass, Eye, EyeOff, Loader2, Upload } from 'lucide-react';
+import { Eye, EyeOff, Loader2, Upload } from 'lucide-react';
+import { BrandLogo } from '@/components/layout/brand-logo';
 import { toast } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { registerSchema } from '@/lib/validations';
@@ -91,14 +92,7 @@ export default function RegisterPage() {
     <div className="flex min-h-screen items-center justify-center bg-background px-4 py-12">
       <div className="w-full max-w-md space-y-6">
         <div className="flex flex-col items-center text-center">
-          <Link href="/" className="flex items-center gap-2.5">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-md">
-              <Compass className="h-6 w-6" />
-            </div>
-            <span className="text-2xl font-bold tracking-tight">
-              Trip<span className="text-sky">Sync</span>
-            </span>
-          </Link>
+          <BrandLogo href="/" size="lg" />
         </div>
 
         <Card className="border-border/80 shadow-lg">

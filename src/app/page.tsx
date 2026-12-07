@@ -4,7 +4,6 @@ import React from 'react';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
 import {
-  Compass,
   Wallet,
   MapPin,
   FolderLock,
@@ -17,6 +16,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { BrandLogo } from '@/components/layout/brand-logo';
 import { useAuth } from '@/components/providers';
 
 const features = [
@@ -72,14 +72,7 @@ export default function LandingPage() {
       {/* Top Navbar */}
       <header className="sticky top-0 z-40 border-b bg-background/80 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-          <Link href="/" className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
-              <Compass className="h-5 w-5" />
-            </div>
-            <span className="text-xl font-bold tracking-tight text-foreground">
-              Trip<span className="text-sky">Sync</span>
-            </span>
-          </Link>
+          <BrandLogo href="/" size="md" wordmarkClassName="text-xl" />
 
           <div className="flex items-center gap-3">
             {user ? (

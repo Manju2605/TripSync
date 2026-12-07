@@ -13,6 +13,10 @@ export const metadata: Metadata = {
   title: 'TripSync — Your Trips. Your Expenses. Your Memories. All in Sync.',
   description:
     'Collaborative travel management platform with Splitwise-style expense splitting, live group location tracking, Google Maps discovery, Travel Vault, itinerary planning, and synchronized YouTube Watch Party.',
+  icons: {
+    icon: '/logo.png',
+    apple: '/logo.png',
+  },
 };
 
 export default function RootLayout({

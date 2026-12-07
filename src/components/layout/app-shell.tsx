@@ -25,6 +25,7 @@ import {
   Menu,
   X,
   User,
+  MessageCircle,
 } from 'lucide-react';
 import { SIDEBAR_NAV_ITEMS } from '@/constants';
 import { useAuth } from '@/components/providers';
@@ -45,6 +46,7 @@ const iconMap = {
   Compass,
   Ticket,
   Wallet,
+  MessageCircle,
   CalendarDays,
   Sparkles,
   MapPin,

@@ -5,6 +5,7 @@ const PROTECTED_PREFIXES = [
   '/dashboard',
   '/trips',
   '/expenses',
+  '/chat',
   '/itinerary',
   '/explore',
   '/map',

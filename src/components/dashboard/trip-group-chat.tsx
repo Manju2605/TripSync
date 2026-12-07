@@ -2,7 +2,8 @@
 
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { format } from 'date-fns';
-import { MessageCircle, Send, Sparkles, MapPin, Clock, Utensils } from 'lucide-react';
+import { MessageCircle, Send, Sparkles, MapPin, Clock, Utensils, Loader2 } from 'lucide-react';
+import { toast } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers';
 import { getInitials } from '@/lib/utils';
@@ -30,12 +31,18 @@ const QUICK_PLANS = [
   { label: 'Food Stop', icon: Utensils, text: '🍔 Anyone up for a quick food stop right now?' },
 ];
 
-export function TripGroupChat({ trips }: { trips: TripWithMembers[] }) {
+export function TripGroupChat({
+  trips,
+  fullHeight = false,
+}: {
+  trips: TripWithMembers[];
+  fullHeight?: boolean;
+}) {
   const { user, profile } = useAuth();
   const [selectedTripId, setSelectedTripId] = useState<string>('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [loadingMsgs, setLoadingMsgs] = useState(false);
   const [input, setInput] = useState('');
-  const [dbAvailable, setDbAvailable] = useState(true);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const channelRef = useRef<any>(null);
@@ -46,50 +53,24 @@ export function TripGroupChat({ trips }: { trips: TripWithMembers[] }) {
     }
   }, [trips, selectedTripId]);
 
-  const scrollToBottom = () => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
-
   useEffect(() => {
-    scrollToBottom();
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
   const loadMessages = useCallback(async (tripId: string) => {
     if (!tripId || !isSupabaseConfigured()) return;
-    const supabase = createClient();
-    const { data, error } = await supabase
-      .from('trip_messages')
-      .select('*, profile:profiles!trip_messages_user_id_fkey(full_name, avatar_url)')
-      .eq('trip_id', tripId)
-      .order('created_at', { ascending: true })
-      .limit(80);
-
-    if (error) {
-      // Fallback to local cache + Realtime Broadcast if 002_trip_messages.sql hasn't been run yet
-      setDbAvailable(false);
-      try {
-        const cached = localStorage.getItem(`tripsync_chat_${tripId}`);
-        if (cached) setMessages(JSON.parse(cached));
-        else setMessages([]);
-      } catch {
-        setMessages([]);
+    setLoadingMsgs(true);
+    try {
+      const res = await fetch(`/api/chat?tripId=${encodeURIComponent(tripId)}`, {
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setMessages(data.messages || []);
       }
-      return;
+    } finally {
+      setLoadingMsgs(false);
     }
-
-    setDbAvailable(true);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const formatted: ChatMessage[] = (data || []).map((row: any) => ({
-      id: row.id,
-      trip_id: row.trip_id,
-      user_id: row.user_id,
-      sender_name: row.profile?.full_name || 'Member',
-      sender_avatar: row.profile?.avatar_url || null,
-      message: row.message,
-      message_type: row.message_type || 'text',
-      created_at: row.created_at,
-    }));
-    setMessages(formatted);
   }, []);
 
   useEffect(() => {
@@ -106,29 +87,10 @@ export function TripGroupChat({ trips }: { trips: TripWithMembers[] }) {
       .on('broadcast', { event: 'new-message' }, ({ payload }) => {
         if (!payload) return;
         const incoming = payload as ChatMessage;
-        setMessages((prev) => {
-          if (prev.some((m) => m.id === incoming.id)) return prev;
-          const next = [...prev, incoming];
-          try {
-            localStorage.setItem(`tripsync_chat_${selectedTripId}`, JSON.stringify(next.slice(-80)));
-          } catch {
-            // Ignore storage quota
-          }
-          return next;
-        });
+        setMessages((prev) =>
+          prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]
+        );
       })
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'trip_messages',
-          filter: `trip_id=eq.${selectedTripId}`,
-        },
-        () => {
-          loadMessages(selectedTripId);
-        }
-      )
       .subscribe();
 
     return () => {
@@ -143,45 +105,42 @@ export function TripGroupChat({ trips }: { trips: TripWithMembers[] }) {
     if (!text || !user || !selectedTripId) return;
 
     const msgId = crypto.randomUUID();
-    const newMsg: ChatMessage = {
+    const messageType = text.startsWith('📍') || text.startsWith('🚗') ? 'plan' : 'text';
+    const optimisticMsg: ChatMessage = {
       id: msgId,
       trip_id: selectedTripId,
       user_id: user.id,
       sender_name: profile?.full_name || 'You',
       sender_avatar: profile?.avatar_url || null,
       message: text,
-      message_type: text.startsWith('📍') || text.startsWith('🚗') ? 'plan' : 'text',
+      message_type: messageType,
       created_at: new Date().toISOString(),
     };
 
     if (!overrideText) setInput('');
+    setMessages((prev) => [...prev, optimisticMsg]);
 
-    // Optimistic update + Realtime Broadcast for instant WhatsApp-like delivery
-    setMessages((prev) => {
-      const next = [...prev, newMsg];
-      try {
-        localStorage.setItem(`tripsync_chat_${selectedTripId}`, JSON.stringify(next.slice(-80)));
-      } catch {
-        // Ignore
-      }
-      return next;
-    });
-
+    // Broadcast immediately for online members
     channelRef.current?.send({
       type: 'broadcast',
       event: 'new-message',
-      payload: newMsg,
+      payload: optimisticMsg,
     });
 
-    if (dbAvailable) {
-      const supabase = createClient();
-      await supabase.from('trip_messages').insert({
+    // Persist on server so offline members see it whenever they open Group Chat
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
         id: msgId,
-        trip_id: selectedTripId,
-        user_id: user.id,
+        tripId: selectedTripId,
         message: text,
-        message_type: newMsg.message_type,
-      });
+        messageType,
+      }),
+    });
+
+    if (!res.ok) {
+      toast.error('Message could not be saved to history.');
     }
   };
 
@@ -202,7 +161,7 @@ export function TripGroupChat({ trips }: { trips: TripWithMembers[] }) {
               </Badge>
             </div>
             <p className="text-[11px] text-muted-foreground">
-              Share sudden plans, meeting spots &amp; updates with your trip crew
+              Persistent trip chat — share sudden plans &amp; updates anytime
             </p>
           </div>
         </div>
@@ -223,8 +182,16 @@ export function TripGroupChat({ trips }: { trips: TripWithMembers[] }) {
 
       <CardContent className="flex flex-col p-0">
         {/* Messages Feed */}
-        <div className="h-80 space-y-3 overflow-y-auto bg-muted/20 p-4">
-          {messages.length === 0 ? (
+        <div
+          className={`${
+            fullHeight ? 'h-[480px]' : 'h-80'
+          } space-y-3 overflow-y-auto bg-muted/20 p-4`}
+        >
+          {loadingMsgs ? (
+            <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading messages...
+            </div>
+          ) : messages.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center text-center">
               <Sparkles className="mb-2 h-7 w-7 text-sky/70" />
               <p className="text-sm font-medium text-foreground">No messages yet</p>

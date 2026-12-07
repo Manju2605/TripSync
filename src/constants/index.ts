@@ -50,6 +50,7 @@ export const SIDEBAR_NAV_ITEMS = [
   { label: 'My Trips', href: '/trips', icon: 'Compass' },
   { label: 'Join a Trip', href: '/trips/join', icon: 'Ticket' },
   { label: 'Expenses', href: '/expenses', icon: 'Wallet' },
+  { label: 'Group Chat', href: '/chat', icon: 'MessageCircle' },
   { label: 'Itinerary', href: '/itinerary', icon: 'CalendarDays' },
   { label: 'Explore Nearby', href: '/explore', icon: 'Sparkles' },
   { label: 'Live Map', href: '/map', icon: 'MapPin' },

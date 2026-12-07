@@ -16,19 +16,33 @@ import {
   Calendar,
   Users,
   Activity,
+  PieChart as PieChartIcon,
 } from 'lucide-react';
+import {
+  ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell,
+  Tooltip as RechartsTooltip,
+} from 'recharts';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers';
+import { CATEGORY_COLORS } from '@/constants';
 import { computeTripBalancesAndSettlements } from '@/lib/settlement';
 import { formatCurrency } from '@/lib/utils';
-import type { Expense, SettlementPayment, TripWithMembers, AppNotification } from '@/types/database';
+import type {
+  Expense,
+  ExpenseCategory,
+  SettlementPayment,
+  TripWithMembers,
+  AppNotification,
+} from '@/types/database';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { Skeleton } from '@/components/ui/skeleton';
 import { EmptyState } from '@/components/ui/empty-state';
-import { TripGroupChat } from '@/components/dashboard/trip-group-chat';
 
 export default function DashboardPage() {
   const { user, profile } = useAuth();
@@ -36,6 +50,9 @@ export default function DashboardPage() {
   const [totalExpenditure, setTotalExpenditure] = useState(0);
   const [amountOwed, setAmountOwed] = useState(0);
   const [amountToReceive, setAmountToReceive] = useState(0);
+  const [categoryChartData, setCategoryChartData] = useState<
+    Array<{ name: string; value: number; color: string }>
+  >([]);
   const [activities, setActivities] = useState<AppNotification[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -105,12 +122,25 @@ export default function DashboardPage() {
           };
         });
 
+        const catMap = new Map<string, number>();
+        for (const exp of allExpenses) {
+          catMap.set(exp.category, (catMap.get(exp.category) || 0) + Number(exp.amount));
+        }
+        setCategoryChartData(
+          Array.from(catMap.entries()).map(([name, value]) => ({
+            name,
+            value: Math.round(value * 100) / 100,
+            color: CATEGORY_COLORS[name as ExpenseCategory] || '#64748B',
+          }))
+        );
+
         setTrips(enrichedTrips);
         setTotalExpenditure(grandTotal);
         setAmountOwed(userOweTotal);
         setAmountToReceive(userReceiveTotal);
       } else {
         setTrips([]);
+        setCategoryChartData([]);
       }
 
       const { data: notifData } = await supabase
@@ -353,9 +383,63 @@ export default function DashboardPage() {
           )}
         </div>
 
-        {/* Trip Group Chat & Recent Activities */}
+        {/* Overall Trip Expenses Pie Chart & Recent Activities */}
         <div className="space-y-6">
-          <TripGroupChat trips={trips} />
+          <Card className="h-fit">
+            <CardHeader className="pb-2">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <PieChartIcon className="h-4 w-4 text-emerald" />
+                Overall Trip Expenses
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              {categoryChartData.length === 0 ? (
+                <p className="py-10 text-center text-xs text-muted-foreground">
+                  Add trip expenses to see your category breakdown.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  <div className="h-56 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={categoryChartData}
+                          dataKey="value"
+                          nameKey="name"
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={45}
+                          outerRadius={80}
+                          paddingAngle={3}
+                        >
+                          {categoryChartData.map((entry, idx) => (
+                            <Cell key={idx} fill={entry.color} />
+                          ))}
+                        </Pie>
+                        <RechartsTooltip
+                          formatter={(val: number) => formatCurrency(val)}
+                        />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 border-t pt-3">
+                    {categoryChartData.map((item) => (
+                      <div key={item.name} className="flex items-center justify-between gap-1.5 text-xs">
+                        <span className="flex items-center gap-1.5 truncate text-muted-foreground">
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: item.color }}
+                          />
+                          <span className="truncate">{item.name}</span>
+                        </span>
+                        <span className="font-semibold">{formatCurrency(item.value)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
 
           <Card className="h-fit">
             <CardHeader className="pb-3">

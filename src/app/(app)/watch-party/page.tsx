@@ -22,6 +22,7 @@ import {
   MonitorUp,
   MonitorOff,
   RotateCcw,
+  RefreshCw,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
@@ -89,7 +90,10 @@ export default function WatchPartyPage() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const playerRef = useRef<any>(null);
   const htmlMediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
+  const currentRoomRef = useRef<MusicRoom | null>(null);
   const [ytReady, setYtReady] = useState(false);
+  const [localOutOfSync, setLocalOutOfSync] = useState(false);
+  const [syncingMedia, setSyncingMedia] = useState(false);
 
   const {
     isPresenting,
@@ -99,11 +103,16 @@ export default function WatchPartyPage() {
     remoteStream,
     startScreenShare,
     stopScreenShare,
+    resyncScreenShare,
   } = useScreenShare({
     roomId: currentRoom?.id,
     userId: user?.id,
     userName: profile?.full_name || 'Host',
   });
+
+  useEffect(() => {
+    currentRoomRef.current = currentRoom;
+  }, [currentRoom]);
 
   // Load official YouTube IFrame API
   useEffect(() => {
@@ -257,17 +266,66 @@ export default function WatchPartyPage() {
     };
   }, []);
 
+  const computeExpectedPosition = useCallback((room: MusicRoom) => {
+    const updatedMs = room.playback_updated_at
+      ? new Date(room.playback_updated_at).getTime()
+      : Date.now();
+    return room.playback_status === 'playing'
+      ? (room.playback_position || 0) + Math.max(0, (Date.now() - updatedMs) / 1000)
+      : room.playback_position || 0;
+  }, []);
+
+  const applyLocalSync = useCallback(
+    (room: MusicRoom, seekThreshold = 1.8) => {
+      const media = room.current_video_id ? parseMediaSource(room.current_video_id) : null;
+      if (!media) return 0;
+      const expectedPos = computeExpectedPosition(room);
+
+      if (media.type === 'youtube') {
+        const player = playerRef.current;
+        if (player) {
+          try {
+            if (typeof player.getCurrentTime === 'function') {
+              const currentPos = player.getCurrentTime();
+              if (Math.abs(currentPos - expectedPos) > seekThreshold) {
+                player.seekTo?.(expectedPos, true);
+              }
+            }
+            if (room.playback_status === 'playing') {
+              player.playVideo?.();
+            } else {
+              player.pauseVideo?.();
+            }
+            setLocalOutOfSync(false);
+          } catch {
+            // Ignore transient YT player state errors
+          }
+        }
+        return expectedPos;
+      }
+
+      const mediaEl = htmlMediaRef.current;
+      if (mediaEl && (media.type === 'audio' || media.type === 'video')) {
+        if (Math.abs((mediaEl.currentTime || 0) - expectedPos) > seekThreshold) {
+          mediaEl.currentTime = Math.max(0, expectedPos);
+        }
+        if (room.playback_status === 'playing') {
+          mediaEl.play().catch(() => {});
+        } else {
+          mediaEl.pause();
+        }
+        setLocalOutOfSync(false);
+      }
+      return expectedPos;
+    },
+    [computeExpectedPosition]
+  );
+
   // Sync YouTube Player OR HTML5 Audio/Video Player with room state
   useEffect(() => {
     if (!currentRoom || !parsedCurrentMedia) return;
 
-    const updatedMs = currentRoom.playback_updated_at
-      ? new Date(currentRoom.playback_updated_at).getTime()
-      : Date.now();
-    const expectedPos =
-      currentRoom.playback_status === 'playing'
-        ? (currentRoom.playback_position || 0) + Math.max(0, (Date.now() - updatedMs) / 1000)
-        : currentRoom.playback_position || 0;
+    const expectedPos = computeExpectedPosition(currentRoom);
 
     if (parsedCurrentMedia.type !== 'youtube') {
       if (playerRef.current) {
@@ -282,20 +340,7 @@ export default function WatchPartyPage() {
         ytWrapperRef.current.innerHTML = '';
       }
 
-      const mediaEl = htmlMediaRef.current;
-      if (
-        mediaEl &&
-        (parsedCurrentMedia.type === 'audio' || parsedCurrentMedia.type === 'video')
-      ) {
-        if (Math.abs((mediaEl.currentTime || 0) - expectedPos) > 1.8) {
-          mediaEl.currentTime = Math.max(0, expectedPos);
-        }
-        if (currentRoom.playback_status === 'playing') {
-          mediaEl.play().catch(() => {});
-        } else {
-          mediaEl.pause();
-        }
-      }
+      applyLocalSync(currentRoom, 1.8);
       return;
     }
 
@@ -317,14 +362,27 @@ export default function WatchPartyPage() {
         events: {
           onReady: () => {
             try {
-              if (expectedPos > 1) playerRef.current?.seekTo?.(expectedPos, true);
-              if (currentRoom.playback_status === 'playing') {
+              const latest = currentRoomRef.current || currentRoom;
+              const targetPos = computeExpectedPosition(latest);
+              if (targetPos > 1) playerRef.current?.seekTo?.(targetPos, true);
+              if (latest.playback_status === 'playing') {
                 playerRef.current?.playVideo?.();
               } else {
                 playerRef.current?.pauseVideo?.();
               }
+              setLocalOutOfSync(false);
             } catch {
               // Ignore player readiness race
+            }
+          },
+          onStateChange: (event: { data: number }) => {
+            // YT.PlayerState: 1 = PLAYING, 2 = PAUSED
+            const latest = currentRoomRef.current;
+            if (!latest) return;
+            if (event.data === 2 && latest.playback_status === 'playing') {
+              setLocalOutOfSync(true);
+            } else if (event.data === 1 && latest.playback_status === 'playing') {
+              setLocalOutOfSync(false);
             }
           },
         },
@@ -340,19 +398,7 @@ export default function WatchPartyPage() {
           player.loadVideoById?.(videoId, expectedPos);
         }
       }
-
-      if (typeof player.getCurrentTime === 'function') {
-        const currentPos = player.getCurrentTime();
-        if (Math.abs(currentPos - expectedPos) > 1.8) {
-          player.seekTo?.(expectedPos, true);
-        }
-      }
-
-      if (currentRoom.playback_status === 'playing') {
-        player.playVideo?.();
-      } else {
-        player.pauseVideo?.();
-      }
+      applyLocalSync(currentRoom, 1.8);
     } catch {
       // Ignore transient YT player state errors
     }
@@ -363,6 +409,8 @@ export default function WatchPartyPage() {
     currentRoom?.playback_status,
     currentRoom?.playback_position,
     currentRoom?.playback_updated_at,
+    computeExpectedPosition,
+    applyLocalSync,
   ]);
 
   const handleCreateRoom = async (e: React.FormEvent) => {
@@ -463,6 +511,33 @@ export default function WatchPartyPage() {
         playback_updated_at: new Date().toISOString(),
       })
       .eq('id', currentRoom.id);
+    setLocalOutOfSync(false);
+  };
+
+  const handleCatchUpSync = async () => {
+    if (!currentRoom) return;
+    setSyncingMedia(true);
+    try {
+      const supabase = createClient();
+      const { data: freshRoom } = await supabase
+        .from('music_rooms')
+        .select('*, host:profiles!music_rooms_host_id_fkey(*)')
+        .eq('id', currentRoom.id)
+        .single();
+
+      const targetRoom = (freshRoom as MusicRoom) || currentRoom;
+      setCurrentRoom(targetRoom);
+      const pos = applyLocalSync(targetRoom, 0.3);
+      const mins = Math.floor(pos / 60);
+      const secs = Math.floor(pos % 60);
+      toast.success(
+        targetRoom.playback_status === 'playing'
+          ? `Synced with room (${mins}:${String(secs).padStart(2, '0')})`
+          : 'Synced (room is paused)'
+      );
+    } finally {
+      setTimeout(() => setSyncingMedia(false), 350);
+    }
   };
 
   const handlePlayOrQueueMedia = async (
@@ -663,6 +738,7 @@ export default function WatchPartyPage() {
                 presenterName={presenterName}
                 stream={activeScreenStream}
                 onStopSharing={() => stopScreenShare(true)}
+                onResyncStream={resyncScreenShare}
               />
             )}
 
@@ -686,6 +762,10 @@ export default function WatchPartyPage() {
                     src={parsedCurrentMedia.src}
                     controls
                     playsInline
+                    onPause={() => {
+                      if (currentRoom.playback_status === 'playing') setLocalOutOfSync(true);
+                    }}
+                    onPlay={() => setLocalOutOfSync(false)}
                     className="h-full w-full bg-black"
                   />
                 ) : parsedCurrentMedia.type === 'audio' ? (
@@ -706,6 +786,10 @@ export default function WatchPartyPage() {
                       }}
                       src={parsedCurrentMedia.src}
                       controls
+                      onPause={() => {
+                        if (currentRoom.playback_status === 'playing') setLocalOutOfSync(true);
+                      }}
+                      onPlay={() => setLocalOutOfSync(false)}
                       className="w-full max-w-md"
                     />
                   </div>
@@ -735,9 +819,11 @@ export default function WatchPartyPage() {
                   </div>
                   <p className="text-xs text-muted-foreground capitalize">
                     Status: {currentRoom.playback_status}
-                    {parsedCurrentMedia?.type === 'embed'
-                      ? ' · Embedded player (open source if site restricts framing)'
-                      : ' · Real-time synchronized playback'}
+                    {localOutOfSync
+                      ? ' · Paused locally (click Sync to catch up)'
+                      : parsedCurrentMedia?.type === 'embed'
+                        ? ' · Embedded player (open source if site restricts framing)'
+                        : ' · Real-time synchronized playback'}
                   </p>
                 </div>
 
@@ -745,25 +831,39 @@ export default function WatchPartyPage() {
                   {(parsedCurrentMedia?.type === 'youtube' ||
                     parsedCurrentMedia?.type === 'audio' ||
                     parsedCurrentMedia?.type === 'video') && (
-                    <Button
-                      size="sm"
-                      variant={currentRoom.playback_status === 'playing' ? 'outline' : 'accent'}
-                      onClick={() =>
-                        handleSyncPlayback(
-                          currentRoom.playback_status === 'playing' ? 'paused' : 'playing'
-                        )
-                      }
-                    >
-                      {currentRoom.playback_status === 'playing' ? (
-                        <>
-                          <Pause className="h-4 w-4" /> Pause for All
-                        </>
-                      ) : (
-                        <>
-                          <Play className="h-4 w-4" /> Play for All
-                        </>
-                      )}
-                    </Button>
+                    <>
+                      <Button
+                        size="sm"
+                        variant={localOutOfSync ? 'accent' : 'outline'}
+                        disabled={syncingMedia}
+                        onClick={handleCatchUpSync}
+                        title="Catch up to the room's live playback position"
+                      >
+                        <RefreshCw
+                          className={`h-4 w-4 ${syncingMedia ? 'animate-spin' : ''}`}
+                        />
+                        Sync
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant={currentRoom.playback_status === 'playing' ? 'outline' : 'accent'}
+                        onClick={() =>
+                          handleSyncPlayback(
+                            currentRoom.playback_status === 'playing' ? 'paused' : 'playing'
+                          )
+                        }
+                      >
+                        {currentRoom.playback_status === 'playing' ? (
+                          <>
+                            <Pause className="h-4 w-4" /> Pause for All
+                          </>
+                        ) : (
+                          <>
+                            <Play className="h-4 w-4" /> Play for All
+                          </>
+                        )}
+                      </Button>
+                    </>
                   )}
 
                   {parsedCurrentMedia && parsedCurrentMedia.type !== 'youtube' && (

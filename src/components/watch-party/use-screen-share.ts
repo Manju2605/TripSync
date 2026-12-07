@@ -321,6 +321,15 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
     };
   }, [roomId, userId, createOfferForViewer, cleanupViewerPeer, stopScreenShare]);
 
+  const resyncScreenShare = useCallback(() => {
+    if (!channelRef.current || !userId || isPresentingRef.current) return;
+    channelRef.current.send({
+      type: 'broadcast',
+      event: 'viewer-ready',
+      payload: { viewerId: userId },
+    });
+  }, [userId]);
+
   return {
     isPresenting,
     presenterId,
@@ -329,5 +338,6 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
     remoteStream,
     startScreenShare,
     stopScreenShare,
+    resyncScreenShare,
   };
 }

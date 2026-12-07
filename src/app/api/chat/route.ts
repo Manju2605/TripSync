@@ -1,6 +1,24 @@
 import { NextResponse } from 'next/server';
 import { createClient, createAdminClient } from '@/lib/supabase/server';
 
+export interface ReadReceipt {
+  user_id: string;
+  name: string;
+  seen_at: string;
+}
+
+export interface PollOption {
+  id: string;
+  text: string;
+  votes: string[]; // array of user_ids
+}
+
+export interface PollData {
+  question: string;
+  allowMultiple: boolean;
+  options: PollOption[];
+}
+
 export interface StoredChatMessage {
   id: string;
   trip_id: string;
@@ -8,7 +26,10 @@ export interface StoredChatMessage {
   sender_name: string;
   sender_avatar: string | null;
   message: string;
-  message_type: 'text' | 'plan' | 'location';
+  message_type: 'text' | 'plan' | 'location' | 'poll';
+  poll?: PollData;
+  edited_at?: string;
+  read_by: ReadReceipt[];
   created_at: string;
 }
 
@@ -33,7 +54,9 @@ async function readStorageChat(tripId: string): Promise<StoredChatMessage[]> {
   try {
     const text = await data.text();
     const parsed = JSON.parse(text);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed)
+      ? parsed.map((m) => ({ ...m, read_by: Array.isArray(m.read_by) ? m.read_by : [] }))
+      : [];
   } catch {
     return [];
   }
@@ -41,7 +64,7 @@ async function readStorageChat(tripId: string): Promise<StoredChatMessage[]> {
 
 async function writeStorageChat(tripId: string, messages: StoredChatMessage[]) {
   const admin = createAdminClient();
-  const trimmed = messages.slice(-150);
+  const trimmed = messages.slice(-200);
   const blob = new Blob([JSON.stringify(trimmed)], { type: 'application/json' });
   await admin.storage.from('travel-vault').upload(`_chat/${tripId}.json`, blob, {
     upsert: true,
@@ -66,30 +89,6 @@ export async function GET(request: Request) {
     const isMember = await verifyMember(tripId, user.id);
     if (!isMember) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
-    const admin = createAdminClient();
-    const { data, error } = await admin
-      .from('trip_messages')
-      .select('*, profile:profiles!trip_messages_user_id_fkey(full_name, avatar_url)')
-      .eq('trip_id', tripId)
-      .order('created_at', { ascending: true })
-      .limit(150);
-
-    if (!error && data) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const messages: StoredChatMessage[] = data.map((row: any) => ({
-        id: row.id,
-        trip_id: row.trip_id,
-        user_id: row.user_id,
-        sender_name: row.profile?.full_name || 'Member',
-        sender_avatar: row.profile?.avatar_url || null,
-        message: row.message,
-        message_type: row.message_type || 'text',
-        created_at: row.created_at,
-      }));
-      return NextResponse.json({ messages });
-    }
-
-    // Fallback to persistent Supabase Storage JSON if trip_messages table isn't migrated yet
     const messages = await readStorageChat(tripId);
     return NextResponse.json({ messages });
   } catch (err: unknown) {
@@ -104,11 +103,12 @@ export async function POST(request: Request) {
       id?: string;
       tripId?: string;
       message?: string;
-      messageType?: 'text' | 'plan' | 'location';
+      messageType?: 'text' | 'plan' | 'location' | 'poll';
+      poll?: PollData;
     };
 
     const tripId = body.tripId;
-    const text = body.message?.trim();
+    const text = body.message?.trim() || (body.poll ? body.poll.question : '');
     if (!tripId || !text) {
       return NextResponse.json({ error: 'tripId and message are required' }, { status: 400 });
     }
@@ -137,28 +137,123 @@ export async function POST(request: Request) {
       sender_avatar: profile?.avatar_url || null,
       message: text,
       message_type: body.messageType || 'text',
+      poll: body.poll,
+      read_by: [],
       created_at: new Date().toISOString(),
     };
 
-    const { error: insertErr } = await admin.from('trip_messages').insert({
-      id: newMsg.id,
-      trip_id: tripId,
-      user_id: user.id,
-      message: text,
-      message_type: newMsg.message_type,
-    });
-
-    if (insertErr) {
-      // Fallback to persistent Supabase Storage JSON
-      const existing = await readStorageChat(tripId);
-      if (!existing.some((m) => m.id === newMsg.id)) {
-        await writeStorageChat(tripId, [...existing, newMsg]);
-      }
+    const existing = await readStorageChat(tripId);
+    if (!existing.some((m) => m.id === newMsg.id)) {
+      await writeStorageChat(tripId, [...existing, newMsg]);
     }
 
     return NextResponse.json({ message: newMsg });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Failed to send message';
+    return NextResponse.json({ error: msg }, { status: 500 });
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const body = (await request.json()) as {
+      action: 'edit' | 'vote' | 'mark-seen';
+      tripId?: string;
+      messageId?: string;
+      newText?: string;
+      optionId?: string;
+    };
+
+    const { action, tripId } = body;
+    if (!tripId || !action) {
+      return NextResponse.json({ error: 'tripId and action are required' }, { status: 400 });
+    }
+
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+    const isMember = await verifyMember(tripId, user.id);
+    if (!isMember) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+
+    const admin = createAdminClient();
+    const { data: profile } = await admin
+      .from('profiles')
+      .select('full_name')
+      .eq('id', user.id)
+      .single();
+
+    const messages = await readStorageChat(tripId);
+    let updatedMessage: StoredChatMessage | null = null;
+    let changed = false;
+
+    if (action === 'edit') {
+      const trimmed = body.newText?.trim();
+      if (!body.messageId || !trimmed) {
+        return NextResponse.json({ error: 'messageId and newText required' }, { status: 400 });
+      }
+      for (const m of messages) {
+        if (m.id === body.messageId && m.user_id === user.id) {
+          m.message = trimmed;
+          m.edited_at = new Date().toISOString();
+          updatedMessage = m;
+          changed = true;
+          break;
+        }
+      }
+    } else if (action === 'vote') {
+      if (!body.messageId || !body.optionId) {
+        return NextResponse.json({ error: 'messageId and optionId required' }, { status: 400 });
+      }
+      for (const m of messages) {
+        if (m.id === body.messageId && m.poll) {
+          const allowMulti = m.poll.allowMultiple;
+          m.poll.options = m.poll.options.map((opt) => {
+            const hasVoted = opt.votes.includes(user.id);
+            if (opt.id === body.optionId) {
+              return {
+                ...opt,
+                votes: hasVoted
+                  ? opt.votes.filter((id) => id !== user.id)
+                  : [...opt.votes, user.id],
+              };
+            }
+            // If single-choice, remove user's vote from other options
+            return allowMulti
+              ? opt
+              : { ...opt, votes: opt.votes.filter((id) => id !== user.id) };
+          });
+          updatedMessage = m;
+          changed = true;
+          break;
+        }
+      }
+    } else if (action === 'mark-seen') {
+      const now = new Date().toISOString();
+      const readerName = profile?.full_name || 'Member';
+      for (const m of messages) {
+        if (
+          m.user_id !== user.id &&
+          !m.read_by.some((r) => r.user_id === user.id)
+        ) {
+          m.read_by.push({ user_id: user.id, name: readerName, seen_at: now });
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) {
+      await writeStorageChat(tripId, messages);
+    }
+
+    return NextResponse.json({
+      message: updatedMessage,
+      messages: action === 'mark-seen' ? messages : undefined,
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Failed to update chat';
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

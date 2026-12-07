@@ -3,7 +3,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { format, parseISO } from 'date-fns';
+import { format, isBefore, parseISO } from 'date-fns';
 import {
   Copy,
   MapPin,
@@ -18,6 +18,7 @@ import {
   UserX,
   Shield,
   ArrowLeft,
+  CheckCircle2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { createClient } from '@/lib/supabase/client';
@@ -32,6 +33,13 @@ import { Progress } from '@/components/ui/progress';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 
 export default function TripDetailPage() {
   const params = useParams<{ id: string }>();
@@ -45,6 +53,8 @@ export default function TripDetailPage() {
   const [payments, setPayments] = useState<SettlementPayment[]>([]);
   const [loading, setLoading] = useState(true);
   const [deleteTripOpen, setDeleteTripOpen] = useState(false);
+  const [wrapOpen, setWrapOpen] = useState(false);
+  const [wrapping, setWrapping] = useState(false);
   const [memberToRemove, setMemberToRemove] = useState<TripMember | null>(null);
 
   const loadTripDetails = useCallback(async () => {
@@ -140,6 +150,29 @@ export default function TripDetailPage() {
     router.push('/trips');
   };
 
+  const handleCompleteTrip = async () => {
+    if (!trip) return;
+    setWrapping(true);
+    try {
+      const supabase = createClient();
+      const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+      const payload: { end_date: string; start_date?: string } = { end_date: yesterday };
+      if (trip.start_date > yesterday) {
+        payload.start_date = yesterday;
+      }
+      const { error } = await supabase.from('trips').update(payload).eq('id', trip.id);
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+      toast.success('Trip wrapped and marked as completed!');
+      setWrapOpen(false);
+      loadTripDetails();
+    } finally {
+      setWrapping(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="space-y-6">
@@ -160,6 +193,7 @@ export default function TripDetailPage() {
     );
   }
 
+  const isCompleted = isBefore(parseISO(trip.end_date), new Date());
   const budgetPct =
     trip.estimated_budget > 0 ? Math.round((totalExpenditure / trip.estimated_budget) * 100) : 0;
 
@@ -171,10 +205,10 @@ export default function TripDetailPage() {
             <ArrowLeft className="h-4 w-4" /> All Trips
           </Link>
         </Button>
-        {isOwner && (
-          <Button variant="destructive" size="sm" onClick={() => setDeleteTripOpen(true)}>
-            <Trash2 className="h-4 w-4" /> Delete Trip
-          </Button>
+        {isCompleted && (
+          <Badge variant="accent" className="gap-1">
+            <CheckCircle2 className="h-3.5 w-3.5" /> Trip Completed
+          </Badge>
         )}
       </div>
 
@@ -412,6 +446,74 @@ export default function TripDetailPage() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Bottom-Left Trip Actions (Trip Wrap & Delete Trip) */}
+      {(isAdmin || isOwner) && (
+        <div className="flex flex-wrap items-center justify-start gap-3 pt-2">
+          {isAdmin && (
+            <Button
+              variant={isCompleted ? 'outline' : 'accent'}
+              size="sm"
+              onClick={() => setWrapOpen(true)}
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              {isCompleted ? 'View Trip Wrap' : 'Trip Wrap / Complete Trip'}
+            </Button>
+          )}
+          {isOwner && (
+            <Button variant="destructive" size="sm" onClick={() => setDeleteTripOpen(true)}>
+              <Trash2 className="h-4 w-4" /> Delete Trip
+            </Button>
+          )}
+        </div>
+      )}
+
+      {/* Trip Wrap Summary Dialog */}
+      <Dialog open={wrapOpen} onOpenChange={setWrapOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <CheckCircle2 className="h-5 w-5 text-accent" />
+              Trip Wrap — {trip.name}
+            </DialogTitle>
+            <DialogDescription>
+              Summary of your trip from {trip.starting_location} to {trip.destination}.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 rounded-xl border bg-muted/40 p-4 text-sm">
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Total Members</span>
+              <span className="font-semibold">{activeMembers.length}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Total Expenditure</span>
+              <span className="font-semibold">{formatCurrency(totalExpenditure)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Avg. Per Person</span>
+              <span className="font-semibold">
+                {formatCurrency(
+                  activeMembers.length > 0 ? totalExpenditure / activeMembers.length : 0
+                )}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Budget Utilization</span>
+              <span className="font-semibold">{budgetPct}%</span>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setWrapOpen(false)}>
+              Close
+            </Button>
+            {!isCompleted && (
+              <Button variant="accent" onClick={handleCompleteTrip} disabled={wrapping}>
+                {wrapping ? 'Wrapping...' : 'Mark Trip Completed'}
+              </Button>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <ConfirmDialog
         open={deleteTripOpen}

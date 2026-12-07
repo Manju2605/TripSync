@@ -2,33 +2,59 @@
 
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { format } from 'date-fns';
-import { MessageCircle, Send, Sparkles, MapPin, Clock, Utensils, Loader2 } from 'lucide-react';
+import {
+  MessageCircle,
+  Send,
+  Sparkles,
+  MapPin,
+  Clock,
+  Utensils,
+  Loader2,
+  Smile,
+  ListChecks,
+  Pencil,
+  Check,
+  CheckCheck,
+  Info,
+  Plus,
+  X,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers';
 import { getInitials } from '@/lib/utils';
 import type { TripWithMembers } from '@/types/database';
+import type { PollData, StoredChatMessage } from '@/app/api/chat/route';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { Switch } from '@/components/ui/switch';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-
-interface ChatMessage {
-  id: string;
-  trip_id: string;
-  user_id: string;
-  sender_name: string;
-  sender_avatar?: string | null;
-  message: string;
-  message_type?: 'text' | 'plan' | 'location';
-  created_at: string;
-}
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 
 const QUICK_PLANS = [
   { label: 'Meetup', icon: MapPin, text: '📍 Sudden plan: Let’s meet at ' },
   { label: 'Leaving in 10m', icon: Clock, text: '🚗 Heads up! Leaving in 10 mins — get ready!' },
   { label: 'Food Stop', icon: Utensils, text: '🍔 Anyone up for a quick food stop right now?' },
+];
+
+const EMOJI_GROUPS = [
+  {
+    label: 'Reactions',
+    emojis: ['😀', '😂', '😍', '🥳', '😎', '🤩', '🙌', '👍', '❤️', '🔥', '🎉', '🙏'],
+  },
+  {
+    label: 'Travel & Food',
+    emojis: ['✈️', '🚆', '🚗', '🚌', '🏨', '🗺️', '📍', '⛰️', '🏖️', '🛕', '🍔', '☕'],
+  },
 ];
 
 export function TripGroupChat({
@@ -40,9 +66,26 @@ export function TripGroupChat({
 }) {
   const { user, profile } = useAuth();
   const [selectedTripId, setSelectedTripId] = useState<string>('');
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<StoredChatMessage[]>([]);
   const [loadingMsgs, setLoadingMsgs] = useState(false);
   const [input, setInput] = useState('');
+
+  // Emoji Picker
+  const [emojiOpen, setEmojiOpen] = useState(false);
+
+  // Edit Message
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editText, setEditText] = useState('');
+
+  // Poll Modal
+  const [pollOpen, setPollOpen] = useState(false);
+  const [pollQuestion, setPollQuestion] = useState('');
+  const [pollOptions, setPollOptions] = useState(['', '']);
+  const [pollMulti, setPollMulti] = useState(false);
+
+  // Message Info Modal (Read receipts)
+  const [infoMsg, setInfoMsg] = useState<StoredChatMessage | null>(null);
+
   const bottomRef = useRef<HTMLDivElement | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const channelRef = useRef<any>(null);
@@ -55,23 +98,58 @@ export function TripGroupChat({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  }, [messages.length]);
 
-  const loadMessages = useCallback(async (tripId: string) => {
-    if (!tripId || !isSupabaseConfigured()) return;
-    setLoadingMsgs(true);
-    try {
-      const res = await fetch(`/api/chat?tripId=${encodeURIComponent(tripId)}`, {
-        cache: 'no-store',
+  const markAllSeen = useCallback(
+    async (tripId: string, loadedMsgs: StoredChatMessage[]) => {
+      if (!user || !tripId) return;
+      const hasUnseen = loadedMsgs.some(
+        (m) => m.user_id !== user.id && !m.read_by?.some((r) => r.user_id === user.id)
+      );
+      if (!hasUnseen) return;
+
+      const res = await fetch('/api/chat', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'mark-seen', tripId }),
       });
       if (res.ok) {
         const data = await res.json();
-        setMessages(data.messages || []);
+        if (data.messages) setMessages(data.messages);
+        channelRef.current?.send({
+          type: 'broadcast',
+          event: 'messages-seen',
+          payload: {
+            readerId: user.id,
+            readerName: profile?.full_name || 'Member',
+            seenAt: new Date().toISOString(),
+          },
+        });
       }
-    } finally {
-      setLoadingMsgs(false);
-    }
-  }, []);
+    },
+    [user, profile?.full_name]
+  );
+
+  const loadMessages = useCallback(
+    async (tripId: string) => {
+      if (!tripId || !isSupabaseConfigured()) return;
+      setLoadingMsgs(true);
+      try {
+        const res = await fetch(`/api/chat?tripId=${encodeURIComponent(tripId)}`, {
+          cache: 'no-store',
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const list: StoredChatMessage[] = data.messages || [];
+          setMessages(list);
+          markAllSeen(tripId, list);
+        }
+      } finally {
+        setLoadingMsgs(false);
+      }
+    },
+    [markAllSeen]
+  );
 
   useEffect(() => {
     if (!selectedTripId || !isSupabaseConfigured()) return;
@@ -86,9 +164,41 @@ export function TripGroupChat({
     channel
       .on('broadcast', { event: 'new-message' }, ({ payload }) => {
         if (!payload) return;
-        const incoming = payload as ChatMessage;
+        const incoming = payload as StoredChatMessage;
+        setMessages((prev) => {
+          if (prev.some((m) => m.id === incoming.id)) return prev;
+          const next = [...prev, incoming];
+          markAllSeen(selectedTripId, next);
+          return next;
+        });
+      })
+      .on('broadcast', { event: 'update-message' }, ({ payload }) => {
+        if (!payload) return;
+        const updated = payload as StoredChatMessage;
+        setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+      })
+      .on('broadcast', { event: 'messages-seen' }, ({ payload }) => {
+        if (!payload?.readerId) return;
         setMessages((prev) =>
-          prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]
+          prev.map((m) => {
+            if (
+              m.user_id !== payload.readerId &&
+              !m.read_by?.some((r) => r.user_id === payload.readerId)
+            ) {
+              return {
+                ...m,
+                read_by: [
+                  ...(m.read_by || []),
+                  {
+                    user_id: payload.readerId,
+                    name: payload.readerName || 'Member',
+                    seen_at: payload.seenAt || new Date().toISOString(),
+                  },
+                ],
+              };
+            }
+            return m;
+          })
         );
       })
       .subscribe();
@@ -97,7 +207,7 @@ export function TripGroupChat({
       supabase.removeChannel(channel);
       channelRef.current = null;
     };
-  }, [selectedTripId, loadMessages]);
+  }, [selectedTripId, loadMessages, markAllSeen]);
 
   const handleSend = async (e?: React.FormEvent, overrideText?: string) => {
     if (e) e.preventDefault();
@@ -106,7 +216,7 @@ export function TripGroupChat({
 
     const msgId = crypto.randomUUID();
     const messageType = text.startsWith('📍') || text.startsWith('🚗') ? 'plan' : 'text';
-    const optimisticMsg: ChatMessage = {
+    const optimisticMsg: StoredChatMessage = {
       id: msgId,
       trip_id: selectedTripId,
       user_id: user.id,
@@ -114,20 +224,20 @@ export function TripGroupChat({
       sender_avatar: profile?.avatar_url || null,
       message: text,
       message_type: messageType,
+      read_by: [],
       created_at: new Date().toISOString(),
     };
 
     if (!overrideText) setInput('');
+    setEmojiOpen(false);
     setMessages((prev) => [...prev, optimisticMsg]);
 
-    // Broadcast immediately for online members
     channelRef.current?.send({
       type: 'broadcast',
       event: 'new-message',
       payload: optimisticMsg,
     });
 
-    // Persist on server so offline members see it whenever they open Group Chat
     const res = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -140,7 +250,114 @@ export function TripGroupChat({
     });
 
     if (!res.ok) {
-      toast.error('Message could not be saved to history.');
+      toast.error('Message could not be saved.');
+    }
+  };
+
+  const handleCreatePoll = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !selectedTripId) return;
+    const cleanOptions = pollOptions.map((o) => o.trim()).filter(Boolean);
+    if (!pollQuestion.trim() || cleanOptions.length < 2) {
+      toast.error('Enter a question and at least 2 poll options.');
+      return;
+    }
+
+    const msgId = crypto.randomUUID();
+    const poll: PollData = {
+      question: pollQuestion.trim(),
+      allowMultiple: pollMulti,
+      options: cleanOptions.map((text, idx) => ({
+        id: `opt-${idx}-${Date.now()}`,
+        text,
+        votes: [],
+      })),
+    };
+
+    const optimisticMsg: StoredChatMessage = {
+      id: msgId,
+      trip_id: selectedTripId,
+      user_id: user.id,
+      sender_name: profile?.full_name || 'You',
+      sender_avatar: profile?.avatar_url || null,
+      message: poll.question,
+      message_type: 'poll',
+      poll,
+      read_by: [],
+      created_at: new Date().toISOString(),
+    };
+
+    setMessages((prev) => [...prev, optimisticMsg]);
+    setPollOpen(false);
+    setPollQuestion('');
+    setPollOptions(['', '']);
+    setPollMulti(false);
+
+    channelRef.current?.send({
+      type: 'broadcast',
+      event: 'new-message',
+      payload: optimisticMsg,
+    });
+
+    await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: msgId,
+        tripId: selectedTripId,
+        message: poll.question,
+        messageType: 'poll',
+        poll,
+      }),
+    });
+  };
+
+  const handleVote = async (messageId: string, optionId: string) => {
+    if (!user || !selectedTripId) return;
+
+    const res = await fetch('/api/chat', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'vote', tripId: selectedTripId, messageId, optionId }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.message) {
+        setMessages((prev) => prev.map((m) => (m.id === messageId ? data.message : m)));
+        channelRef.current?.send({
+          type: 'broadcast',
+          event: 'update-message',
+          payload: data.message,
+        });
+      }
+    }
+  };
+
+  const handleSaveEdit = async (messageId: string) => {
+    if (!editText.trim() || !selectedTripId) return;
+    const res = await fetch('/api/chat', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'edit',
+        tripId: selectedTripId,
+        messageId,
+        newText: editText.trim(),
+      }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.message) {
+        setMessages((prev) => prev.map((m) => (m.id === messageId ? data.message : m)));
+        channelRef.current?.send({
+          type: 'broadcast',
+          event: 'update-message',
+          payload: data.message,
+        });
+      }
+      setEditingMsgId(null);
+      setEditText('');
+      toast.success('Message updated');
     }
   };
 
@@ -161,7 +378,7 @@ export function TripGroupChat({
               </Badge>
             </div>
             <p className="text-[11px] text-muted-foreground">
-              Persistent trip chat — share sudden plans &amp; updates anytime
+              Polls, emojis, message edits &amp; read receipts — synced for your whole crew
             </p>
           </div>
         </div>
@@ -196,16 +413,19 @@ export function TripGroupChat({
               <Sparkles className="mb-2 h-7 w-7 text-sky/70" />
               <p className="text-sm font-medium text-foreground">No messages yet</p>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Drop a message or tap a quick plan below to coordinate with your group!
+                Send a message, start a poll, or tap a quick plan below!
               </p>
             </div>
           ) : (
             messages.map((msg) => {
               const isMe = msg.user_id === user?.id;
+              const seenByOthers = (msg.read_by || []).filter((r) => r.user_id !== msg.user_id);
+              const isSeen = seenByOthers.length > 0;
+
               return (
                 <div
                   key={msg.id}
-                  className={`flex items-end gap-2 ${isMe ? 'justify-end' : 'justify-start'}`}
+                  className={`group flex items-end gap-2 ${isMe ? 'justify-end' : 'justify-start'}`}
                 >
                   {!isMe && (
                     <Avatar className="h-7 w-7 shrink-0">
@@ -217,27 +437,142 @@ export function TripGroupChat({
                   )}
 
                   <div
-                    className={`max-w-[78%] rounded-2xl px-3.5 py-2 shadow-sm ${
+                    className={`max-w-[80%] rounded-2xl px-3.5 py-2.5 shadow-sm ${
                       isMe
                         ? 'rounded-br-sm bg-primary text-primary-foreground'
                         : 'rounded-bl-sm border bg-card text-foreground'
                     }`}
                   >
                     {!isMe && (
-                      <p className="mb-0.5 text-[10px] font-semibold text-sky-600 dark:text-sky">
+                      <p className="mb-1 text-[10px] font-semibold text-sky-600 dark:text-sky">
                         {msg.sender_name}
                       </p>
                     )}
-                    <p className="whitespace-pre-wrap break-words text-sm leading-snug">
-                      {msg.message}
-                    </p>
-                    <p
-                      className={`mt-1 text-right text-[10px] ${
-                        isMe ? 'text-primary-foreground/70' : 'text-muted-foreground'
+
+                    {/* Poll Card vs Text Message */}
+                    {msg.message_type === 'poll' && msg.poll ? (
+                      <div className="min-w-[230px] space-y-2.5">
+                        <div>
+                          <p className="text-sm font-semibold">{msg.poll.question}</p>
+                          <p
+                            className={`text-[10px] ${
+                              isMe ? 'text-primary-foreground/75' : 'text-muted-foreground'
+                            }`}
+                          >
+                            {msg.poll.allowMultiple ? 'Select one or more' : 'Select one'}
+                          </p>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          {msg.poll.options.map((opt) => {
+                            const totalVotes = msg.poll!.options.reduce(
+                              (sum, o) => sum + o.votes.length,
+                              0
+                            );
+                            const pct =
+                              totalVotes > 0 ? Math.round((opt.votes.length / totalVotes) * 100) : 0;
+                            const votedByMe = user ? opt.votes.includes(user.id) : false;
+
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => handleVote(msg.id, opt.id)}
+                                className={`relative w-full overflow-hidden rounded-lg border px-3 py-2 text-left text-xs transition-all ${
+                                  votedByMe
+                                    ? 'border-sky bg-sky/20 font-semibold'
+                                    : isMe
+                                      ? 'border-white/20 bg-white/10 hover:bg-white/15'
+                                      : 'border-border bg-muted/40 hover:bg-muted'
+                                }`}
+                              >
+                                <div
+                                  className="absolute inset-y-0 left-0 bg-sky/20 transition-all"
+                                  style={{ width: `${pct}%` }}
+                                />
+                                <div className="relative flex items-center justify-between gap-2">
+                                  <span className="flex items-center gap-1.5">
+                                    {votedByMe && <Check className="h-3.5 w-3.5 text-sky" />}
+                                    {opt.text}
+                                  </span>
+                                  <span className="font-mono text-[11px]">
+                                    {opt.votes.length} ({pct}%)
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : editingMsgId === msg.id ? (
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          value={editText}
+                          onChange={(e) => setEditText(e.target.value)}
+                          className="h-8 bg-background text-xs text-foreground"
+                        />
+                        <Button
+                          size="icon"
+                          variant="accent"
+                          className="h-8 w-8 shrink-0"
+                          onClick={() => handleSaveEdit(msg.id)}
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-8 w-8 shrink-0"
+                          onClick={() => setEditingMsgId(null)}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    ) : (
+                      <p className="whitespace-pre-wrap break-words text-sm leading-snug">
+                        {msg.message}
+                      </p>
+                    )}
+
+                    {/* Timestamp, Edited, Blue Ticks & Info/Edit Actions */}
+                    <div
+                      className={`mt-1.5 flex items-center justify-end gap-1.5 text-[10px] ${
+                        isMe ? 'text-primary-foreground/75' : 'text-muted-foreground'
                       }`}
                     >
-                      {format(new Date(msg.created_at), 'HH:mm')}
-                    </p>
+                      {msg.edited_at && <span className="italic">(edited)</span>}
+                      <span>{format(new Date(msg.created_at), 'HH:mm')}</span>
+
+                      {isMe && msg.message_type !== 'poll' && editingMsgId !== msg.id && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingMsgId(msg.id);
+                            setEditText(msg.message);
+                          }}
+                          className="opacity-70 hover:opacity-100"
+                          title="Edit message"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                      )}
+
+                      {isMe && (
+                        <button
+                          type="button"
+                          onClick={() => setInfoMsg(msg)}
+                          className="inline-flex items-center gap-0.5 hover:opacity-100"
+                          title="Message info (Read by)"
+                        >
+                          {isSeen ? (
+                            <CheckCheck className="h-3.5 w-3.5 text-sky" />
+                          ) : (
+                            <CheckCheck className="h-3.5 w-3.5 opacity-60" />
+                          )}
+                          <Info className="h-3 w-3 opacity-70" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -245,6 +580,31 @@ export function TripGroupChat({
           )}
           <div ref={bottomRef} />
         </div>
+
+        {/* Emoji Picker Popover */}
+        {emojiOpen && (
+          <div className="border-t bg-card p-3 space-y-2">
+            {EMOJI_GROUPS.map((grp) => (
+              <div key={grp.label}>
+                <p className="mb-1 text-[10px] font-semibold uppercase text-muted-foreground">
+                  {grp.label}
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {grp.emojis.map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() => setInput((prev) => prev + em)}
+                      className="rounded-lg p-1.5 text-lg hover:bg-muted transition-colors"
+                    >
+                      {em}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Quick Sudden Plan Pills */}
         <div className="flex flex-wrap gap-1.5 border-t bg-card px-4 pt-2.5">
@@ -272,6 +632,24 @@ export function TripGroupChat({
 
         {/* Input Bar */}
         <form onSubmit={handleSend} className="flex items-center gap-2 bg-card p-3">
+          <Button
+            type="button"
+            size="icon"
+            variant={emojiOpen ? 'secondary' : 'ghost'}
+            onClick={() => setEmojiOpen((o) => !o)}
+            title="Emojis"
+          >
+            <Smile className="h-5 w-5" />
+          </Button>
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            onClick={() => setPollOpen(true)}
+            title="Create Poll"
+          >
+            <ListChecks className="h-5 w-5" />
+          </Button>
           <Input
             placeholder="Message your trip group or share a sudden plan..."
             value={input}
@@ -289,6 +667,129 @@ export function TripGroupChat({
           </Button>
         </form>
       </CardContent>
+
+      {/* Create Poll Dialog */}
+      <Dialog open={pollOpen} onOpenChange={setPollOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <ListChecks className="h-5 w-5 text-sky" /> Create Group Poll
+            </DialogTitle>
+            <DialogDescription>
+              Ask your trip crew to vote on food, timing, or destinations.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleCreatePoll} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label>Question</Label>
+              <Input
+                placeholder="Where should we eat dinner tonight?"
+                value={pollQuestion}
+                onChange={(e) => setPollQuestion(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label>Options</Label>
+              {pollOptions.map((opt, idx) => (
+                <div key={idx} className="flex gap-2">
+                  <Input
+                    placeholder={`Option ${idx + 1}`}
+                    value={opt}
+                    onChange={(e) =>
+                      setPollOptions((prev) =>
+                        prev.map((v, i) => (i === idx ? e.target.value : v))
+                      )
+                    }
+                    required={idx < 2}
+                  />
+                  {pollOptions.length > 2 && (
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      onClick={() =>
+                        setPollOptions((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                    >
+                      <X className="h-4 w-4" />
+                    </Button>
+                  )}
+                </div>
+              ))}
+              {pollOptions.length < 6 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setPollOptions((prev) => [...prev, ''])}
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Option
+                </Button>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between rounded-xl border p-3">
+              <div>
+                <p className="text-sm font-medium">Allow multiple answers</p>
+                <p className="text-xs text-muted-foreground">
+                  Off = Single choice · On = Multi-option selection
+                </p>
+              </div>
+              <Switch checked={pollMulti} onCheckedChange={setPollMulti} />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setPollOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit">Send Poll</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Message Info Dialog (WhatsApp Read Receipts) */}
+      <Dialog open={Boolean(infoMsg)} onOpenChange={(o) => !o && setInfoMsg(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <CheckCheck className="h-5 w-5 text-sky" /> Message Info
+            </DialogTitle>
+            <DialogDescription>
+              Sent at {infoMsg ? format(new Date(infoMsg.created_at), 'MMM d, HH:mm') : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Read By
+            </p>
+            {!infoMsg ||
+            infoMsg.read_by.filter((r) => r.user_id !== infoMsg.user_id).length === 0 ? (
+              <p className="py-4 text-center text-xs text-muted-foreground">
+                Not seen by anyone else yet.
+              </p>
+            ) : (
+              <div className="divide-y rounded-xl border">
+                {infoMsg.read_by
+                  .filter((r) => r.user_id !== infoMsg.user_id)
+                  .map((r) => (
+                    <div
+                      key={r.user_id}
+                      className="flex items-center justify-between px-3 py-2.5 text-xs"
+                    >
+                      <span className="font-medium">{r.name}</span>
+                      <span className="text-muted-foreground">
+                        {format(new Date(r.seen_at), 'MMM d, HH:mm')}
+                      </span>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }

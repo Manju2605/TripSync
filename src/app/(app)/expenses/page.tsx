@@ -15,6 +15,7 @@ import {
   ArrowRight,
   Receipt,
   Loader2,
+  Calculator,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -60,6 +61,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { ExpenseCalculatorDialog } from '@/components/expenses/expense-calculator-dialog';
 import {
   Dialog,
   DialogContent,
@@ -85,7 +87,8 @@ export default function ExpensesPage() {
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [memberFilter, setMemberFilter] = useState<string>('ALL');
 
-  // Add/Edit Expense Modal
+  // Calculator & Modals
+  const [calcOpen, setCalcOpen] = useState(false);
   const [modalOpen, setModalOpen] = useState(searchParams.get('add') === '1');
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
   const [title, setTitle] = useState('');
@@ -561,6 +564,9 @@ export default function ExpensesPage() {
           </Button>
           <Button variant="outline" size="sm" onClick={exportPDF} disabled={expenses.length === 0}>
             <FileText className="h-4 w-4" /> PDF
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => setCalcOpen(true)}>
+            <Calculator className="h-4 w-4" /> Calculator
           </Button>
           <Button onClick={openAddModal} disabled={!selectedTripId}>
             <Plus className="h-4 w-4" /> Add Expense
@@ -1149,6 +1155,8 @@ export default function ExpensesPage() {
         confirmLabel="Delete"
         onConfirm={handleDeleteExpense}
       />
+
+      <ExpenseCalculatorDialog open={calcOpen} onOpenChange={setCalcOpen} />
     </div>
   );
 }

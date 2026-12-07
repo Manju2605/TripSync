@@ -80,7 +80,7 @@ export default function WatchPartyPage() {
   const [chatInput, setChatInput] = useState('');
 
   // Players
-  const playerContainerRef = useRef<HTMLDivElement | null>(null);
+  const ytWrapperRef = useRef<HTMLDivElement | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const playerRef = useRef<any>(null);
   const htmlMediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
@@ -214,21 +214,41 @@ export default function WatchPartyPage() {
     };
   }, [currentRoom?.id, loadRoomState]);
 
+  // Destroy YouTube player cleanly on unmount
+  useEffect(() => {
+    return () => {
+      try {
+        playerRef.current?.destroy?.();
+      } catch {
+        // Ignore teardown errors
+      }
+      playerRef.current = null;
+    };
+  }, []);
+
   // Sync YouTube Player OR HTML5 Audio/Video Player with room state
   useEffect(() => {
     if (!currentRoom || !parsedCurrentMedia) return;
 
+    const updatedMs = currentRoom.playback_updated_at
+      ? new Date(currentRoom.playback_updated_at).getTime()
+      : Date.now();
     const expectedPos =
       currentRoom.playback_status === 'playing'
-        ? currentRoom.playback_position +
-          (Date.now() - new Date(currentRoom.playback_updated_at).getTime()) / 1000
-        : currentRoom.playback_position;
+        ? (currentRoom.playback_position || 0) + Math.max(0, (Date.now() - updatedMs) / 1000)
+        : currentRoom.playback_position || 0;
 
     if (parsedCurrentMedia.type !== 'youtube') {
-      // Clean up YouTube player if switching away from YouTube
       if (playerRef.current) {
-        playerRef.current.destroy?.();
+        try {
+          playerRef.current.destroy?.();
+        } catch {
+          // Ignore teardown errors
+        }
         playerRef.current = null;
+      }
+      if (ytWrapperRef.current) {
+        ytWrapperRef.current.innerHTML = '';
       }
 
       const mediaEl = htmlMediaRef.current;
@@ -236,7 +256,7 @@ export default function WatchPartyPage() {
         mediaEl &&
         (parsedCurrentMedia.type === 'audio' || parsedCurrentMedia.type === 'video')
       ) {
-        if (Math.abs(mediaEl.currentTime - expectedPos) > 1.8) {
+        if (Math.abs((mediaEl.currentTime || 0) - expectedPos) > 1.8) {
           mediaEl.currentTime = Math.max(0, expectedPos);
         }
         if (currentRoom.playback_status === 'playing') {
@@ -248,22 +268,32 @@ export default function WatchPartyPage() {
       return;
     }
 
-    if (!ytReady || !playerContainerRef.current) return;
+    if (!ytReady || !ytWrapperRef.current || !window.YT?.Player) return;
 
     const videoId = parsedCurrentMedia.src;
     if (!playerRef.current) {
-      playerRef.current = new window.YT.Player(playerContainerRef.current, {
-        height: '360',
+      ytWrapperRef.current.innerHTML = '';
+      const mountNode = document.createElement('div');
+      mountNode.style.width = '100%';
+      mountNode.style.height = '100%';
+      ytWrapperRef.current.appendChild(mountNode);
+
+      playerRef.current = new window.YT.Player(mountNode, {
+        height: '100%',
         width: '100%',
         videoId,
         playerVars: { autoplay: 1, modestbranding: 1, rel: 0 },
         events: {
           onReady: () => {
-            if (expectedPos > 1) playerRef.current.seekTo(expectedPos, true);
-            if (currentRoom.playback_status === 'playing') {
-              playerRef.current.playVideo();
-            } else {
-              playerRef.current.pauseVideo();
+            try {
+              if (expectedPos > 1) playerRef.current?.seekTo?.(expectedPos, true);
+              if (currentRoom.playback_status === 'playing') {
+                playerRef.current?.playVideo?.();
+              } else {
+                playerRef.current?.pauseVideo?.();
+              }
+            } catch {
+              // Ignore player readiness race
             }
           },
         },
@@ -271,25 +301,29 @@ export default function WatchPartyPage() {
       return;
     }
 
-    const player = playerRef.current;
-    if (typeof player.getVideoData === 'function') {
-      const loadedId = player.getVideoData()?.video_id;
-      if (loadedId !== videoId) {
-        player.loadVideoById(videoId, expectedPos);
+    try {
+      const player = playerRef.current;
+      if (typeof player.getVideoData === 'function') {
+        const loadedId = player.getVideoData()?.video_id;
+        if (loadedId && loadedId !== videoId) {
+          player.loadVideoById?.(videoId, expectedPos);
+        }
       }
-    }
 
-    if (typeof player.getCurrentTime === 'function') {
-      const currentPos = player.getCurrentTime();
-      if (Math.abs(currentPos - expectedPos) > 1.8) {
-        player.seekTo(expectedPos, true);
+      if (typeof player.getCurrentTime === 'function') {
+        const currentPos = player.getCurrentTime();
+        if (Math.abs(currentPos - expectedPos) > 1.8) {
+          player.seekTo?.(expectedPos, true);
+        }
       }
-    }
 
-    if (currentRoom.playback_status === 'playing') {
-      player.playVideo?.();
-    } else {
-      player.pauseVideo?.();
+      if (currentRoom.playback_status === 'playing') {
+        player.playVideo?.();
+      } else {
+        player.pauseVideo?.();
+      }
+    } catch {
+      // Ignore transient YT player state errors
     }
   }, [
     ytReady,
@@ -500,7 +534,11 @@ export default function WatchPartyPage() {
         .eq('room_id', currentRoom.id)
         .eq('user_id', user.id);
     }
-    playerRef.current?.destroy?.();
+    try {
+      playerRef.current?.destroy?.();
+    } catch {
+      // Ignore teardown errors
+    }
     playerRef.current = null;
     setCurrentRoom(null);
     loadTripsAndRooms();
@@ -565,7 +603,7 @@ export default function WatchPartyPage() {
                     </p>
                   </div>
                 ) : parsedCurrentMedia.type === 'youtube' ? (
-                  <div ref={playerContainerRef} className="h-full w-full" />
+                  <div ref={ytWrapperRef} className="h-full w-full" />
                 ) : parsedCurrentMedia.type === 'video' ? (
                   <video
                     ref={(el) => {

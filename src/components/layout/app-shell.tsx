@@ -27,10 +27,13 @@ import {
   X,
   User,
   MessageCircle,
+  PlayCircle,
+  HelpCircle,
 } from 'lucide-react';
 import { SIDEBAR_NAV_ITEMS } from '@/constants';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers';
+import { useHowItWorks } from '@/components/help/how-it-works-context';
 import { BrandLogo } from '@/components/layout/brand-logo';
 import { CommandSearch } from '@/components/layout/command-search';
 import { NotificationBell } from '@/components/layout/notification-bell';
@@ -73,6 +76,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { theme, setTheme } = useTheme();
   const { user, profile, signOut } = useAuth();
+  const { openHowItWorks } = useHowItWorks();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -170,6 +174,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </Link>
             );
           })}
+          <button
+            type="button"
+            onClick={openHowItWorks}
+            title={collapsed ? 'How TripSync Works' : undefined}
+            className={cn(
+              'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-muted-foreground transition-all hover:bg-muted/80 hover:text-foreground dark:hover:bg-white/[0.06]',
+              collapsed && 'justify-center px-2'
+            )}
+          >
+            <PlayCircle className="h-4 w-4 shrink-0 text-cyan-500 dark:text-cyan-400" />
+            {!collapsed && <span className="truncate">How It Works</span>}
+          </button>
         </nav>
 
         {/* Atmospheric Scenic Sidebar Footer */}
@@ -244,6 +260,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={openHowItWorks}
+              title="How TripSync Works"
+              aria-label="Help: How TripSync Works"
+              className="rounded-full border border-border/70 bg-muted/40 hover:bg-muted dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.1]"
+            >
+              <HelpCircle className="h-4 w-4 text-cyan-600 dark:text-cyan-400" />
+            </Button>
+
             <Button
               variant="ghost"
               size="icon"
@@ -362,6 +389,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     </Link>
                   );
                 })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    openHowItWorks();
+                  }}
+                  className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground dark:hover:bg-white/[0.06]"
+                >
+                  <PlayCircle className="h-4 w-4 text-cyan-500 dark:text-cyan-400" />
+                  <span>How It Works</span>
+                </button>
               </nav>
             </motion.div>
           </div>

@@ -36,7 +36,9 @@ import {
   Bell,
   Settings,
   Navigation,
+  PlayCircle,
 } from 'lucide-react';
+import { useHowItWorks } from '@/components/help/how-it-works-context';
 import {
   ResponsiveContainer,
   PieChart,
@@ -101,6 +103,7 @@ const VIBRANT_CHART_COLORS: Record<string, string> = {
 
 export default function DashboardPage() {
   const { user, profile } = useAuth();
+  const { openHowItWorks } = useHowItWorks();
   const [trips, setTrips] = useState<TripWithMembers[]>([]);
   const [allExpenses, setAllExpenses] = useState<Expense[]>([]);
   const [totalExpenditure, setTotalExpenditure] = useState(0);
@@ -442,11 +445,19 @@ export default function DashboardPage() {
               <Button
                 variant="outline"
                 asChild
-                className="rounded-full border-white/25 bg-white/10 px-5 text-white backdrop-blur-md hover:bg-white/20 hover:text-white"
+                className="rounded-full border-white/25 bg-white/10 px-5 text-white backdrop-blur-md transition-all hover:-translate-y-0.5 hover:bg-white/20 hover:text-white active:scale-[0.98]"
               >
                 <Link href="/trips/join">
                   <Users className="h-4 w-4" /> Join with Code
                 </Link>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={openHowItWorks}
+                className="rounded-full border-cyan-400/50 bg-cyan-500/15 px-5 text-cyan-200 shadow-[0_0_20px_rgba(34,211,238,0.18)] backdrop-blur-md transition-all hover:-translate-y-0.5 hover:border-cyan-300/80 hover:bg-cyan-500/25 hover:text-white active:scale-[0.98]"
+              >
+                <PlayCircle className="h-4 w-4 text-cyan-300" /> See How It Works
               </Button>
             </div>
           </div>

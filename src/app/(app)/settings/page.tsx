@@ -2,11 +2,12 @@
 
 import React, { useEffect, useState } from 'react';
 import { useTheme } from 'next-themes';
-import { User, Save, Upload, Sun, Moon, Monitor, Loader2, ShieldAlert } from 'lucide-react';
+import { User, Save, Upload, Sun, Moon, Monitor, Loader2, ShieldAlert, Palette, Check } from 'lucide-react';
 import { toast } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers';
-import { formatCurrency, getInitials } from '@/lib/utils';
+import { COLOR_THEMES } from '@/constants';
+import { cn, formatCurrency, getInitials } from '@/lib/utils';
 import type { ThemePreference } from '@/types/database';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -15,7 +16,7 @@ import { Label } from '@/components/ui/label';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 
 export default function SettingsPage() {
-  const { user, profile, refreshProfile } = useAuth();
+  const { user, profile, refreshProfile, colorTheme, setColorTheme } = useAuth();
   const { theme, setTheme } = useTheme();
 
   const [fullName, setFullName] = useState('');
@@ -205,31 +206,82 @@ export default function SettingsPage() {
         </CardContent>
       </Card>
 
-      {/* Appearance / Dark Mode */}
+      {/* Appearance / Mode & Color Themes */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-lg">Appearance</CardTitle>
-          <CardDescription>Choose your preferred color theme across devices.</CardDescription>
+          <CardTitle className="flex items-center gap-2 text-lg">
+            <Palette className="h-5 w-5 text-sky" /> Appearance &amp; Themes
+          </CardTitle>
+          <CardDescription>
+            Choose your preferred Light/Dark mode and color theme.
+          </CardDescription>
         </CardHeader>
-        <CardContent className="flex flex-wrap gap-3">
-          {(
-            [
-              { id: 'light', label: 'Light', icon: Sun },
-              { id: 'dark', label: 'Dark', icon: Moon },
-              { id: 'system', label: 'System', icon: Monitor },
-            ] as const
-          ).map((opt) => {
-            const Icon = opt.icon;
-            return (
-              <Button
-                key={opt.id}
-                variant={theme === opt.id ? 'default' : 'outline'}
-                onClick={() => setTheme(opt.id)}
-              >
-                <Icon className="h-4 w-4" /> {opt.label}
-              </Button>
-            );
-          })}
+        <CardContent className="space-y-6">
+          <div className="space-y-2">
+            <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Mode
+            </Label>
+            <div className="flex flex-wrap gap-3">
+              {(
+                [
+                  { id: 'light', label: 'Light', icon: Sun },
+                  { id: 'dark', label: 'Dark', icon: Moon },
+                  { id: 'system', label: 'System', icon: Monitor },
+                ] as const
+              ).map((opt) => {
+                const Icon = opt.icon;
+                return (
+                  <Button
+                    key={opt.id}
+                    variant={theme === opt.id ? 'default' : 'outline'}
+                    onClick={() => setTheme(opt.id)}
+                  >
+                    <Icon className="h-4 w-4" /> {opt.label}
+                  </Button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Color Theme
+            </Label>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {COLOR_THEMES.map((ct) => {
+                const active = colorTheme === ct.id;
+                return (
+                  <button
+                    key={ct.id}
+                    type="button"
+                    onClick={() => {
+                      setColorTheme(ct.id);
+                      toast.success(`Theme switched to ${ct.name}`);
+                    }}
+                    className={cn(
+                      'flex items-center justify-between rounded-xl border p-3 text-left transition-all hover:bg-muted/50',
+                      active && 'border-primary ring-2 ring-primary/20 bg-primary/5'
+                    )}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex -space-x-1.5">
+                        <span
+                          className="h-5 w-5 rounded-full border border-white/40 shadow-sm"
+                          style={{ backgroundColor: ct.primary }}
+                        />
+                        <span
+                          className="h-5 w-5 rounded-full border border-white/40 shadow-sm"
+                          style={{ backgroundColor: ct.accent }}
+                        />
+                      </div>
+                      <span className="text-sm font-medium">{ct.name}</span>
+                    </div>
+                    {active && <Check className="h-4 w-4 text-primary" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </CardContent>
       </Card>
     </div>

@@ -97,6 +97,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
     loadUnread();
 
+    const handleSync = () => {
+      loadUnread();
+    };
+    window.addEventListener('tripsync:notifications-changed', handleSync);
+
     const channel = supabase
       .channel(`sidebar-unread:${user.id}`)
       .on(
@@ -105,7 +110,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           event: '*',
           schema: 'public',
           table: 'notifications',
-          filter: `user_id=eq.${user.id}`,
         },
         () => {
           loadUnread();
@@ -115,6 +119,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
     return () => {
       active = false;
+      window.removeEventListener('tripsync:notifications-changed', handleSync);
       supabase.removeChannel(channel);
     };
   }, [user]);

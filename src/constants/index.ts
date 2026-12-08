@@ -62,6 +62,17 @@ export const SIDEBAR_NAV_ITEMS = [
 
 export const MAX_FILE_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB
 
+export const COLOR_THEMES = [
+  { id: 'ocean', name: 'Ocean Navy', primary: '#172554', accent: '#38BDF8' },
+  { id: 'forest', name: 'Emerald Forest', primary: '#064E3B', accent: '#10B981' },
+  { id: 'sunset', name: 'Sunset Coral', primary: '#9A3412', accent: '#F97316' },
+  { id: 'amethyst', name: 'Royal Amethyst', primary: '#4C1D95', accent: '#A855F7' },
+  { id: 'gold', name: 'Midnight Gold', primary: '#78350F', accent: '#F59E0B' },
+  { id: 'cyan', name: 'Arctic Cyan', primary: '#164E63', accent: '#06B6D4' },
+] as const;
+
+export type ColorThemeId = (typeof COLOR_THEMES)[number]['id'];
+
 export const ALLOWED_DOCUMENT_MIME_TYPES = [
   'application/pdf',
   'image/jpeg',

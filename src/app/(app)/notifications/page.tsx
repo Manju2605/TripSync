@@ -42,12 +42,18 @@ export default function NotificationsPage() {
 
   useEffect(() => {
     loadNotifications();
+    const handleSync = () => {
+      loadNotifications();
+    };
+    window.addEventListener('tripsync:notifications-changed', handleSync);
+    return () => window.removeEventListener('tripsync:notifications-changed', handleSync);
   }, [loadNotifications]);
 
   const markAsRead = async (id: string) => {
     const supabase = createClient();
     await supabase.from('notifications').update({ is_read: true }).eq('id', id);
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
+    window.dispatchEvent(new Event('tripsync:notifications-changed'));
   };
 
   const markAllRead = async () => {
@@ -59,6 +65,7 @@ export default function NotificationsPage() {
       .eq('user_id', user.id)
       .eq('is_read', false);
     setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    window.dispatchEvent(new Event('tripsync:notifications-changed'));
   };
 
   const deleteNotification = async (id: string) => {
@@ -71,6 +78,7 @@ export default function NotificationsPage() {
       loadNotifications();
       return;
     }
+    window.dispatchEvent(new Event('tripsync:notifications-changed'));
     toast.success('Notification deleted');
   };
 
@@ -83,6 +91,7 @@ export default function NotificationsPage() {
       loadNotifications();
       return;
     }
+    window.dispatchEvent(new Event('tripsync:notifications-changed'));
     toast.success('All notifications cleared');
   };
 

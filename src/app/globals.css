@@ -47,6 +47,71 @@
     --input: 215 38% 20%;
     --ring: 192 95% 56%;
   }
+
+  /* Custom Color Themes */
+  [data-color-theme='forest'] {
+    --primary: 163 86% 16%;
+    --secondary: 160 84% 39%;
+    --accent: 160 84% 39%;
+    --ring: 160 84% 39%;
+  }
+  .dark[data-color-theme='forest'] {
+    --primary: 160 84% 45%;
+    --primary-foreground: 222 47% 9%;
+    --ring: 160 84% 45%;
+  }
+
+  [data-color-theme='sunset'] {
+    --primary: 15 79% 34%;
+    --secondary: 24 95% 53%;
+    --accent: 346 77% 50%;
+    --ring: 24 95% 53%;
+  }
+  .dark[data-color-theme='sunset'] {
+    --primary: 24 95% 58%;
+    --primary-foreground: 222 47% 9%;
+    --accent: 346 84% 60%;
+    --ring: 24 95% 58%;
+  }
+
+  [data-color-theme='amethyst'] {
+    --primary: 263 67% 35%;
+    --secondary: 271 91% 65%;
+    --accent: 280 82% 58%;
+    --ring: 271 91% 65%;
+  }
+  .dark[data-color-theme='amethyst'] {
+    --primary: 271 91% 68%;
+    --primary-foreground: 222 47% 9%;
+    --accent: 280 85% 65%;
+    --ring: 271 91% 68%;
+  }
+
+  [data-color-theme='gold'] {
+    --primary: 28 73% 26%;
+    --secondary: 38 92% 50%;
+    --accent: 43 96% 56%;
+    --ring: 38 92% 50%;
+  }
+  .dark[data-color-theme='gold'] {
+    --primary: 43 96% 56%;
+    --primary-foreground: 222 47% 9%;
+    --accent: 38 92% 50%;
+    --ring: 43 96% 56%;
+  }
+
+  [data-color-theme='cyan'] {
+    --primary: 193 64% 24%;
+    --secondary: 189 94% 43%;
+    --accent: 187 92% 41%;
+    --ring: 189 94% 43%;
+  }
+  .dark[data-color-theme='cyan'] {
+    --primary: 187 94% 52%;
+    --primary-foreground: 222 47% 9%;
+    --accent: 189 94% 43%;
+    --ring: 187 94% 52%;
+  }
 }
 
 @layer base {

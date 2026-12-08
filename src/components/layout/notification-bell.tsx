@@ -34,7 +34,15 @@ export function NotificationBell() {
 
   useEffect(() => {
     loadNotifications();
-    if (!user || !isSupabaseConfigured()) return;
+
+    const handleSync = () => {
+      loadNotifications();
+    };
+    window.addEventListener('tripsync:notifications-changed', handleSync);
+
+    if (!user || !isSupabaseConfigured()) {
+      return () => window.removeEventListener('tripsync:notifications-changed', handleSync);
+    }
 
     const supabase = createClient();
     const channel = supabase
@@ -42,18 +50,18 @@ export function NotificationBell() {
       .on(
         'postgres_changes',
         {
-          event: 'INSERT',
+          event: '*',
           schema: 'public',
           table: 'notifications',
-          filter: `user_id=eq.${user.id}`,
         },
-        (payload) => {
-          setNotifications((prev) => [payload.new as AppNotification, ...prev].slice(0, 12));
+        () => {
+          loadNotifications();
         }
       )
       .subscribe();
 
     return () => {
+      window.removeEventListener('tripsync:notifications-changed', handleSync);
       supabase.removeChannel(channel);
     };
   }, [user, loadNotifications]);
@@ -64,6 +72,7 @@ export function NotificationBell() {
     const supabase = createClient();
     await supabase.from('notifications').update({ is_read: true }).eq('id', id);
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
+    window.dispatchEvent(new Event('tripsync:notifications-changed'));
   };
 
   const markAllRead = async () => {
@@ -75,12 +84,14 @@ export function NotificationBell() {
       .eq('user_id', user.id)
       .eq('is_read', false);
     setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    window.dispatchEvent(new Event('tripsync:notifications-changed'));
   };
 
   const deleteNotification = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     setNotifications((prev) => prev.filter((n) => n.id !== id));
     await fetch(`/api/notifications?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+    window.dispatchEvent(new Event('tripsync:notifications-changed'));
   };
 
   return (

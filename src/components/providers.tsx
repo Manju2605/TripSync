@@ -4,6 +4,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import { ThemeProvider as NextThemesProvider } from 'next-themes';
 import { Toaster } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
+import type { ColorThemeId } from '@/constants';
 import type { Profile } from '@/types/database';
 import type { User } from '@supabase/supabase-js';
 
@@ -12,6 +13,8 @@ interface AuthContextValue {
   profile: Profile | null;
   loading: boolean;
   configured: boolean;
+  colorTheme: ColorThemeId;
+  setColorTheme: (theme: ColorThemeId) => void;
   refreshProfile: () => Promise<void>;
   signOut: () => Promise<void>;
 }
@@ -21,6 +24,8 @@ const AuthContext = createContext<AuthContextValue>({
   profile: null,
   loading: true,
   configured: false,
+  colorTheme: 'ocean',
+  setColorTheme: () => {},
   refreshProfile: async () => {},
   signOut: async () => {},
 });
@@ -33,7 +38,30 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [colorTheme, setColorThemeState] = useState<ColorThemeId>('ocean');
   const configured = isSupabaseConfigured();
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('tripsync_color_theme') as ColorThemeId | null;
+      if (saved) {
+        setColorThemeState(saved);
+        document.documentElement.dataset.colorTheme = saved;
+      }
+    } catch {
+      // Ignore storage error
+    }
+  }, []);
+
+  const setColorTheme = useCallback((nextTheme: ColorThemeId) => {
+    setColorThemeState(nextTheme);
+    document.documentElement.dataset.colorTheme = nextTheme;
+    try {
+      localStorage.setItem('tripsync_color_theme', nextTheme);
+    } catch {
+      // Ignore storage error
+    }
+  }, []);
 
   const fetchProfile = useCallback(async (uid: string) => {
     const supabase = createClient();
@@ -89,7 +117,16 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <NextThemesProvider attribute="class" defaultTheme="system" enableSystem>
       <AuthContext.Provider
-        value={{ user, profile, loading, configured, refreshProfile, signOut }}
+        value={{
+          user,
+          profile,
+          loading,
+          configured,
+          colorTheme,
+          setColorTheme,
+          refreshProfile,
+          signOut,
+        }}
       >
         {children}
         <Toaster richColors position="top-right" closeButton />

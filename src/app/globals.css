@@ -205,69 +205,122 @@
     --ring: 34 24% 78%;
   }
 
-  /* Custom Color Themes */
+  /* Curated Website & Studio Themes */
+  [data-color-theme='cream'] {
+    --background: 40 44% 96%; /* #FAF6EE Warm Cream */
+    --foreground: 30 14% 12%; /* #221E1A Espresso Ink */
+    --card: 40 55% 99%; /* #FFFDF9 Ivory Card */
+    --card-foreground: 30 14% 12%;
+    --popover: 40 55% 99%;
+    --popover-foreground: 30 14% 12%;
+    --primary: 26 26% 22%; /* Refined Espresso */
+    --primary-foreground: 40 44% 96%;
+    --secondary: 38 25% 90%;
+    --secondary-foreground: 30 14% 12%;
+    --muted: 38 24% 92%;
+    --muted-foreground: 30 10% 44%;
+    --accent: 28 38% 45%; /* Warm Bronze */
+    --accent-foreground: 40 55% 99%;
+    --border: 36 22% 86%;
+    --input: 36 22% 86%;
+    --ring: 28 38% 45%;
+  }
+  .dark[data-color-theme='cream'] {
+    --background: 30 12% 8%; /* #171512 Warm Espresso Black */
+    --foreground: 38 30% 92%; /* #F2ECE1 Warm Cream Text */
+    --card: 30 11% 12%; /* #221F1B Elevated Espresso */
+    --card-foreground: 38 30% 92%;
+    --popover: 30 11% 12%;
+    --popover-foreground: 38 30% 92%;
+    --primary: 38 35% 86%; /* Warm Oatmeal */
+    --primary-foreground: 30 12% 9%;
+    --secondary: 30 10% 18%;
+    --secondary-foreground: 38 30% 92%;
+    --muted: 30 9% 17%;
+    --muted-foreground: 34 12% 62%;
+    --accent: 32 42% 58%;
+    --accent-foreground: 30 12% 9%;
+    --border: 30 9% 21%;
+    --input: 30 9% 21%;
+    --ring: 38 35% 80%;
+  }
+
+  [data-color-theme='indigo'] {
+    --background: 225 33% 98%; /* Stripe Cool Off-White */
+    --foreground: 224 32% 12%;
+    --card: 0 0% 100%;
+    --card-foreground: 224 32% 12%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 224 32% 12%;
+    --primary: 243 92% 64%; /* Stripe Indigo */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 226 24% 92%;
+    --secondary-foreground: 224 32% 12%;
+    --muted: 226 24% 94%;
+    --muted-foreground: 224 14% 46%;
+    --accent: 243 80% 58%;
+    --accent-foreground: 0 0% 100%;
+    --border: 225 20% 89%;
+    --input: 225 20% 89%;
+    --ring: 243 92% 64%;
+  }
+  .dark[data-color-theme='indigo'] {
+    --background: 228 24% 7%; /* #0E1017 Neutral Dark Slate */
+    --foreground: 220 20% 96%;
+    --card: 228 21% 11%; /* #161922 Slate Card */
+    --card-foreground: 220 20% 96%;
+    --popover: 228 21% 11%;
+    --popover-foreground: 220 20% 96%;
+    --primary: 243 95% 70%;
+    --primary-foreground: 228 24% 7%;
+    --secondary: 228 16% 17%;
+    --secondary-foreground: 220 20% 96%;
+    --muted: 228 16% 16%;
+    --muted-foreground: 224 12% 64%;
+    --accent: 243 85% 68%;
+    --accent-foreground: 228 24% 7%;
+    --border: 228 16% 20%;
+    --input: 228 16% 20%;
+    --ring: 243 95% 70%;
+  }
+
   [data-color-theme='forest'] {
-    --primary: 163 86% 16%;
-    --secondary: 160 84% 39%;
-    --accent: 160 84% 39%;
-    --ring: 160 84% 39%;
+    --background: 150 18% 97%; /* Soft Botanical Paper */
+    --foreground: 158 22% 12%;
+    --card: 0 0% 100%;
+    --card-foreground: 158 22% 12%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 158 22% 12%;
+    --primary: 160 46% 20%;
+    --primary-foreground: 150 18% 97%;
+    --secondary: 152 16% 90%;
+    --secondary-foreground: 158 22% 12%;
+    --muted: 152 16% 92%;
+    --muted-foreground: 156 10% 44%;
+    --accent: 158 55% 38%;
+    --accent-foreground: 0 0% 100%;
+    --border: 152 14% 87%;
+    --input: 152 14% 87%;
+    --ring: 158 55% 38%;
   }
   .dark[data-color-theme='forest'] {
-    --primary: 160 84% 45%;
-    --primary-foreground: 222 47% 9%;
-    --ring: 160 84% 45%;
-  }
-
-  [data-color-theme='sunset'] {
-    --primary: 15 79% 34%;
-    --secondary: 24 95% 53%;
-    --accent: 346 77% 50%;
-    --ring: 24 95% 53%;
-  }
-  .dark[data-color-theme='sunset'] {
-    --primary: 24 95% 58%;
-    --primary-foreground: 222 47% 9%;
-    --accent: 346 84% 60%;
-    --ring: 24 95% 58%;
-  }
-
-  [data-color-theme='amethyst'] {
-    --primary: 263 67% 35%;
-    --secondary: 271 91% 65%;
-    --accent: 280 82% 58%;
-    --ring: 271 91% 65%;
-  }
-  .dark[data-color-theme='amethyst'] {
-    --primary: 271 91% 68%;
-    --primary-foreground: 222 47% 9%;
-    --accent: 280 85% 65%;
-    --ring: 271 91% 68%;
-  }
-
-  [data-color-theme='gold'] {
-    --primary: 28 73% 26%;
-    --secondary: 38 92% 50%;
-    --accent: 43 96% 56%;
-    --ring: 38 92% 50%;
-  }
-  .dark[data-color-theme='gold'] {
-    --primary: 43 96% 56%;
-    --primary-foreground: 222 47% 9%;
-    --accent: 38 92% 50%;
-    --ring: 43 96% 56%;
-  }
-
-  [data-color-theme='cyan'] {
-    --primary: 193 64% 24%;
-    --secondary: 189 94% 43%;
-    --accent: 187 92% 41%;
-    --ring: 189 94% 43%;
-  }
-  .dark[data-color-theme='cyan'] {
-    --primary: 187 94% 52%;
-    --primary-foreground: 222 47% 9%;
-    --accent: 189 94% 43%;
-    --ring: 187 94% 52%;
+    --background: 156 18% 8%; /* #101815 Dark Sage Charcoal */
+    --foreground: 150 20% 95%;
+    --card: 156 16% 12%;
+    --card-foreground: 150 20% 95%;
+    --popover: 156 16% 12%;
+    --popover-foreground: 150 20% 95%;
+    --primary: 158 58% 52%;
+    --primary-foreground: 156 18% 8%;
+    --secondary: 156 14% 17%;
+    --secondary-foreground: 150 20% 95%;
+    --muted: 156 14% 16%;
+    --muted-foreground: 154 10% 62%;
+    --accent: 158 52% 46%;
+    --accent-foreground: 156 18% 8%;
+    --border: 156 14% 20%;
+    --input: 156 14% 20%;
+    --ring: 158 58% 52%;
   }
 }
 
@@ -285,16 +338,26 @@
     background-attachment: fixed;
   }
   .dark[data-color-theme='apple'] body,
+  .dark[data-color-theme='cream'] body,
   .dark[data-color-theme='charcoal'] body,
   .dark[data-color-theme='obsidian'] body,
-  .dark[data-color-theme='stone'] body {
+  .dark[data-color-theme='stone'] body,
+  .dark[data-color-theme='indigo'] body,
+  .dark[data-color-theme='forest'] body {
     background-image: none;
   }
   .dark[data-color-theme='apple'] body {
     background-image: radial-gradient(ellipse 70% 40% at 50% 0%, rgba(255, 255, 255, 0.035), transparent 70%);
   }
+  .dark[data-color-theme='cream'] body,
   .dark[data-color-theme='stone'] body {
-    background-image: radial-gradient(ellipse 70% 45% at 20% 0%, rgba(214, 211, 209, 0.045), transparent 70%);
+    background-image: radial-gradient(ellipse 70% 45% at 20% 0%, rgba(214, 200, 180, 0.045), transparent 70%);
+  }
+  .dark[data-color-theme='indigo'] body {
+    background-image: radial-gradient(ellipse 70% 45% at 25% 0%, rgba(99, 91, 255, 0.08), transparent 70%);
+  }
+  .dark[data-color-theme='forest'] body {
+    background-image: radial-gradient(ellipse 70% 45% at 25% 0%, rgba(52, 211, 153, 0.06), transparent 70%);
   }
 }
 

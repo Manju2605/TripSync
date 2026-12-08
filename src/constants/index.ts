@@ -63,16 +63,14 @@ export const SIDEBAR_NAV_ITEMS = [
 export const MAX_FILE_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB
 
 export const COLOR_THEMES = [
-  { id: 'ocean', name: 'Ocean Navy', tag: 'Default Blue', primary: '#172554', accent: '#38BDF8' },
-  { id: 'apple', name: 'Apple Graphite', tag: 'macOS / iOS', primary: '#1C1C1E', accent: '#0A84FF' },
-  { id: 'charcoal', name: 'Minimal Grey', tag: 'Neutral Slate', primary: '#27272A', accent: '#A1A1AA' },
-  { id: 'obsidian', name: 'Pure Black (OLED)', tag: 'True Black', primary: '#09090B', accent: '#F4F4F5' },
-  { id: 'stone', name: 'Nordic Stone', tag: 'Warm Grey', primary: '#292524', accent: '#D6D3D1' },
-  { id: 'forest', name: 'Emerald Forest', tag: 'Deep Green', primary: '#064E3B', accent: '#10B981' },
-  { id: 'sunset', name: 'Sunset Coral', tag: 'Warm Amber', primary: '#9A3412', accent: '#F97316' },
-  { id: 'amethyst', name: 'Royal Amethyst', tag: 'Studio Violet', primary: '#4C1D95', accent: '#A855F7' },
-  { id: 'gold', name: 'Midnight Gold', tag: 'Luxe Brass', primary: '#78350F', accent: '#F59E0B' },
-  { id: 'cyan', name: 'Arctic Cyan', tag: 'Frost Teal', primary: '#164E63', accent: '#06B6D4' },
+  { id: 'apple', name: 'Apple Graphite', tag: 'macOS / iOS Grey', primary: '#1C1C1E', accent: '#0A84FF' },
+  { id: 'cream', name: 'Warm Cream', tag: 'Editorial Paper', primary: '#FAF6EE', accent: '#B48458' },
+  { id: 'charcoal', name: 'Minimal Grey', tag: 'Linear / Notion', primary: '#18181B', accent: '#A1A1AA' },
+  { id: 'obsidian', name: 'Pure Black', tag: 'OLED Monochrome', primary: '#000000', accent: '#F4F4F5' },
+  { id: 'stone', name: 'Nordic Stone', tag: 'Warm Concrete', primary: '#292524', accent: '#D6D3D1' },
+  { id: 'indigo', name: 'Stripe Slate', tag: 'Modern SaaS', primary: '#111827', accent: '#635BFF' },
+  { id: 'forest', name: 'Botanical Sage', tag: 'Muted Forest', primary: '#14241E', accent: '#34D399' },
+  { id: 'ocean', name: 'Ocean Navy', tag: 'TripSync Classic', primary: '#172554', accent: '#38BDF8' },
 ] as const;
 
 export type ColorThemeId = (typeof COLOR_THEMES)[number]['id'];

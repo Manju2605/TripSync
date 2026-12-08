@@ -247,7 +247,7 @@ export default function SettingsPage() {
             <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Color Theme
             </Label>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {COLOR_THEMES.map((ct) => {
                 const active = colorTheme === ct.id;
                 return (
@@ -266,11 +266,11 @@ export default function SettingsPage() {
                     <div className="flex items-center gap-2.5">
                       <div className="flex -space-x-1.5">
                         <span
-                          className="h-5 w-5 rounded-full border border-white/40 shadow-sm"
+                          className="h-5 w-5 rounded-full border border-black/15 shadow-sm dark:border-white/30"
                           style={{ backgroundColor: ct.primary }}
                         />
                         <span
-                          className="h-5 w-5 rounded-full border border-white/40 shadow-sm"
+                          className="h-5 w-5 rounded-full border border-black/15 shadow-sm dark:border-white/30"
                           style={{ backgroundColor: ct.accent }}
                         />
                       </div>

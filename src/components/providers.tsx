@@ -47,6 +47,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
       if (saved && COLOR_THEMES.some((t) => t.id === saved)) {
         setColorThemeState(saved);
         document.documentElement.dataset.colorTheme = saved;
+      } else {
+        setColorThemeState('ocean');
+        document.documentElement.dataset.colorTheme = 'ocean';
       }
     } catch {
       // Ignore storage error

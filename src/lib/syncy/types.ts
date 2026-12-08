@@ -130,9 +130,31 @@ export interface SyncyChatMessage {
   error?: boolean;
 }
 
+export type SyncyProviderName = 'gemini' | 'groq' | 'openai' | 'fallback';
+
+export type ProviderErrorCategory =
+  | 'transient'
+  | 'rate_limit'
+  | 'auth_config'
+  | 'malformed';
+
+export interface SyncyProviderHealthSnapshot {
+  provider: Exclude<SyncyProviderName, 'fallback'>;
+  configured: boolean;
+  model: string;
+  status: 'healthy' | 'degraded' | 'cooldown' | 'auth_error' | 'unconfigured';
+  lastHttpStatus: number | null;
+  lastErrorCategory: ProviderErrorCategory | null;
+  lastFailureReason: string | null;
+  lastLatencyMs: number | null;
+  consecutiveFailures: number;
+  cooldownUntil: number | null;
+  lastCheckedAt: string | null;
+}
+
 export interface SyncyChatApiResponse {
   reply: string;
-  provider: 'gemini' | 'openai' | 'fallback';
+  provider: SyncyProviderName;
   model: string;
   aiConfigured: boolean;
   notice?: string;

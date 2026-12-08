@@ -49,11 +49,16 @@ Required variables:
 | `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | Google Maps JavaScript API key |
 | `GOOGLE_PLACES_API_KEY` | Server-side Google Places & Geocoding API key |
 | `YOUTUBE_API_KEY` | Optional YouTube Data API v3 key |
-| `SYNCY_AI_PROVIDER` | AI provider selector (`auto`, `gemini`, or `openai`) |
-| `GEMINI_API_KEY` | Server-only Google Gemini API key for Syncy |
+| `SYNCY_AI_PROVIDER` | AI provider mode (`auto`, `gemini`, `groq`, or `openai`; default `auto` fails over Gemini -> Groq -> grounded fallback) |
+| `GEMINI_API_KEY` | Server-only Google Gemini API key (primary free-tier provider for Syncy) |
 | `GEMINI_MODEL` | Optional Gemini model override (default `gemini-2.5-flash`) |
-| `OPENAI_API_KEY` | Optional server-only OpenAI API key for Syncy |
+| `GEMINI_TIMEOUT_MS` | Optional Gemini request timeout in ms (default `9000`) |
+| `GROQ_API_KEY` | Server-only Groq API key (free-tier secondary provider at `https://api.groq.com/openai/v1`) |
+| `GROQ_MODEL` | Groq model ID (verified free-tier target: `qwen/qwen3.8-27b`) |
+| `GROQ_TIMEOUT_MS` | Optional Groq request timeout in ms (default `10000`) |
+| `OPENAI_API_KEY` | Optional OpenAI key (only called if `SYNCY_AI_PROVIDER=openai`) |
 | `OPENAI_MODEL` | Optional OpenAI model override (default `gpt-4o-mini`) |
+| `SYNCY_HEALTH_TOKEN` | Optional secret header (`x-syncy-health-token`) for internal `GET /api/syncy/health` |
 | `NEXT_PUBLIC_APP_URL` | Application URL (e.g., `http://localhost:3000`) |
 
 ---
@@ -96,3 +101,5 @@ npm run start
 3. Add all environment variables from `.env.example` in Vercel Project Settings.
 4. Add your production domain to **Supabase → Authentication → URL Configuration → Redirect URLs** (`https://your-domain.com/auth/callback`).
 5. Deploy!
+
+> **Note on Syncy Free-Tier Quotas:** Free-tier limits on Google Gemini and Groq (`qwen/qwen3.8-27b`) are subject to change by the providers. Check your active Google AI Studio and Groq Console account limits periodically. TripSync never enables automatic paid billing or paid model failover in `SYNCY_AI_PROVIDER=auto` mode.

@@ -1,529 +1,378 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { SyncyUserContext } from '@/lib/syncy/context';
-import { buildSyncySystemPrompt } from '@/lib/syncy/prompts';
-import { executeSyncyTool, SYNCY_TOOL_DEFINITIONS } from '@/lib/syncy/tools';
-import type {
-  SyncyActionProposal,
-  SyncyChatApiResponse,
-  WhatIfScenario,
-} from '@/lib/syncy/types';
-import { formatCurrency } from '@/lib/utils';
+import { runGroundedFallback } from '@/lib/syncy/fallback';
+import {
+  createTurnToolExecutor,
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_GROQ_MODEL,
+  DEFAULT_OPENAI_MODEL,
+  getSyncyProviderHealth,
+  isProviderInCooldown,
+  logSyncyProviderEvent,
+  ProviderRequestError,
+  recordProviderFailure,
+  recordProviderSuccess,
+  type FetchLike,
+} from '@/lib/syncy/providers/common';
+import { runGeminiProvider } from '@/lib/syncy/providers/gemini';
+import { runGroqProvider } from '@/lib/syncy/providers/groq';
+import { runOpenAIProvider } from '@/lib/syncy/providers/openai';
+import type { SyncyChatApiResponse } from '@/lib/syncy/types';
 
-interface ChatTurn {
+export interface ChatTurn {
   role: 'user' | 'assistant';
   content: string;
 }
 
-interface ProviderRunParams {
+export interface GenerateSyncyParams {
   message: string;
   history: ChatTurn[];
   currentRoute?: string;
   ctx: SyncyUserContext;
   supabase: SupabaseClient;
+  fetchImpl?: FetchLike;
 }
 
-function getConfiguredProvider(): {
-  provider: 'gemini' | 'openai' | 'fallback';
-  apiKey?: string;
-  model: string;
-} {
-  const preferred = (process.env.SYNCY_AI_PROVIDER || 'auto').toLowerCase();
-  const geminiKey = process.env.GEMINI_API_KEY?.trim();
-  const openaiKey = process.env.OPENAI_API_KEY?.trim();
-
-  if (preferred === 'openai' && openaiKey && !openaiKey.includes('your-')) {
-    return {
-      provider: 'openai',
-      apiKey: openaiKey,
-      model: process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini',
-    };
+function readCleanKey(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed || trimmed.includes('your-') || trimmed === 'undefined') {
+    return undefined;
   }
-  if (preferred === 'gemini' && geminiKey && !geminiKey.includes('your-')) {
-    return {
-      provider: 'gemini',
-      apiKey: geminiKey,
-      model: process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash',
-    };
-  }
-  if (geminiKey && !geminiKey.includes('your-')) {
-    return {
-      provider: 'gemini',
-      apiKey: geminiKey,
-      model: process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash',
-    };
-  }
-  if (openaiKey && !openaiKey.includes('your-')) {
-    return {
-      provider: 'openai',
-      apiKey: openaiKey,
-      model: process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini',
-    };
-  }
-  return { provider: 'fallback', model: 'tripsync-grounded-fallback' };
+  return trimmed;
 }
 
-async function fetchWithTimeout(
-  url: string,
-  init: RequestInit,
-  timeoutMs = 18000
-): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
-}
+export function resolveProviderEnvConfig() {
+  const preferredRaw = (process.env.SYNCY_AI_PROVIDER || 'auto').trim().toLowerCase();
+  const preferred =
+    preferredRaw === 'gemini' || preferredRaw === 'groq' || preferredRaw === 'openai'
+      ? preferredRaw
+      : 'auto';
 
-async function runGeminiProvider(
-  params: ProviderRunParams,
-  apiKey: string,
-  model: string
-): Promise<SyncyChatApiResponse> {
-  const systemPrompt = buildSyncySystemPrompt(params.ctx, params.currentRoute);
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const geminiKey = readCleanKey(process.env.GEMINI_API_KEY);
+  const geminiModel = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
 
-  const contents: Array<Record<string, unknown>> = [
-    ...params.history.slice(-10).map((m) => ({
-      role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content }],
-    })),
-    { role: 'user', parts: [{ text: params.message }] },
-  ];
+  const groqKey = readCleanKey(process.env.GROQ_API_KEY);
+  const groqModel = process.env.GROQ_MODEL?.trim() || DEFAULT_GROQ_MODEL;
 
-  let latestProposal: SyncyActionProposal | undefined;
-  let latestSimulation: WhatIfScenario | undefined;
-
-  for (let round = 0; round < 4; round++) {
-    const res = await fetchWithTimeout(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents,
-        tools: [
-          {
-            functionDeclarations: SYNCY_TOOL_DEFINITIONS.map((t) => ({
-              name: t.name,
-              description: t.description,
-              parameters: t.parameters,
-            })),
-          },
-        ],
-        generationConfig: {
-          temperature: 0.55,
-          maxOutputTokens: 900,
-        },
-      }),
-    });
-
-    if (res.status === 429) {
-      throw new Error('RATE_LIMIT');
-    }
-    if (!res.ok) {
-      throw new Error(`GEMINI_HTTP_${res.status}`);
-    }
-
-    const data = (await res.json()) as {
-      candidates?: Array<{
-        content?: {
-          parts?: Array<{
-            text?: string;
-            functionCall?: { name: string; args?: Record<string, unknown> };
-          }>;
-        };
-      }>;
-    };
-
-    const parts = data.candidates?.[0]?.content?.parts || [];
-    const functionCalls = parts.filter((p) => p.functionCall);
-
-    if (functionCalls.length === 0) {
-      const replyText = parts
-        .map((p) => p.text || '')
-        .join('\n')
-        .trim();
-      return {
-        reply: replyText || 'I checked your TripSync data—how else can I help?',
-        provider: 'gemini',
-        model,
-        aiConfigured: true,
-        proposal: latestProposal,
-        simulation: latestSimulation,
-      };
-    }
-
-    contents.push({ role: 'model', parts });
-
-    const responseParts: Array<Record<string, unknown>> = [];
-    for (const part of functionCalls) {
-      const call = part.functionCall!;
-      const toolResult = await executeSyncyTool(
-        call.name,
-        call.args || {},
-        params.ctx,
-        params.supabase
-      );
-      if (toolResult.proposal) latestProposal = toolResult.proposal;
-      if (toolResult.simulation) latestSimulation = toolResult.simulation;
-      responseParts.push({
-        functionResponse: {
-          name: call.name,
-          response: { result: toolResult.output },
-        },
-      });
-    }
-
-    contents.push({ role: 'user', parts: responseParts });
-  }
+  const openaiKey = readCleanKey(process.env.OPENAI_API_KEY);
+  const openaiModel = process.env.OPENAI_MODEL?.trim() || DEFAULT_OPENAI_MODEL;
 
   return {
-    reply: 'Here is what I prepared based on your TripSync data!',
-    provider: 'gemini',
-    model,
-    aiConfigured: true,
-    proposal: latestProposal,
-    simulation: latestSimulation,
+    preferred,
+    gemini: { configured: Boolean(geminiKey), apiKey: geminiKey, model: geminiModel },
+    groq: { configured: Boolean(groqKey), apiKey: groqKey, model: groqModel },
+    openai: { configured: Boolean(openaiKey), apiKey: openaiKey, model: openaiModel },
   };
 }
 
-async function runOpenAIProvider(
-  params: ProviderRunParams,
-  apiKey: string,
-  model: string
-): Promise<SyncyChatApiResponse> {
-  const systemPrompt = buildSyncySystemPrompt(params.ctx, params.currentRoute);
-  const messages: Array<Record<string, unknown>> = [
-    { role: 'system', content: systemPrompt },
-    ...params.history.slice(-10).map((m) => ({
-      role: m.role,
-      content: m.content,
-    })),
-    { role: 'user', content: params.message },
-  ];
+export function getSyncyHealthSnapshot() {
+  const cfg = resolveProviderEnvConfig();
+  return getSyncyProviderHealth({
+    gemini: { configured: cfg.gemini.configured, model: cfg.gemini.model },
+    groq: { configured: cfg.groq.configured, model: cfg.groq.model },
+    openai: { configured: cfg.openai.configured, model: cfg.openai.model },
+  });
+}
 
-  let latestProposal: SyncyActionProposal | undefined;
-  let latestSimulation: WhatIfScenario | undefined;
-
-  for (let round = 0; round < 4; round++) {
-    const res = await fetchWithTimeout('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.55,
-        max_tokens: 900,
-        messages,
-        tools: SYNCY_TOOL_DEFINITIONS.map((t) => ({
-          type: 'function',
-          function: {
-            name: t.name,
-            description: t.description,
-            parameters: t.parameters,
-          },
-        })),
-      }),
-    });
-
-    if (res.status === 429) {
-      throw new Error('RATE_LIMIT');
-    }
-    if (!res.ok) {
-      throw new Error(`OPENAI_HTTP_${res.status}`);
-    }
-
-    const data = (await res.json()) as {
-      choices?: Array<{
-        message?: {
-          content?: string | null;
-          tool_calls?: Array<{
-            id: string;
-            function: { name: string; arguments: string };
-          }>;
-        };
-      }>;
-    };
-
-    const msg = data.choices?.[0]?.message;
-    const toolCalls = msg?.tool_calls || [];
-
-    if (toolCalls.length === 0) {
-      return {
-        reply: msg?.content?.trim() || 'All checked! Let me know what you want to do next.',
-        provider: 'openai',
-        model,
-        aiConfigured: true,
-        proposal: latestProposal,
-        simulation: latestSimulation,
-      };
-    }
-
-    messages.push({
-      role: 'assistant',
-      content: msg?.content || null,
-      tool_calls: toolCalls,
-    });
-
-    for (const tc of toolCalls) {
-      let parsedArgs: Record<string, unknown> = {};
-      try {
-        parsedArgs = JSON.parse(tc.function.arguments || '{}');
-      } catch {
-        parsedArgs = {};
-      }
-      const toolResult = await executeSyncyTool(
-        tc.function.name,
-        parsedArgs,
-        params.ctx,
-        params.supabase
-      );
-      if (toolResult.proposal) latestProposal = toolResult.proposal;
-      if (toolResult.simulation) latestSimulation = toolResult.simulation;
-
-      messages.push({
-        role: 'tool',
-        tool_call_id: tc.id,
-        content: JSON.stringify(toolResult.output),
-      });
-    }
-  }
-
-  return {
-    reply: 'Here is what I prepared from your TripSync records!',
-    provider: 'openai',
-    model,
-    aiConfigured: true,
-    proposal: latestProposal,
-    simulation: latestSimulation,
-  };
+function toProviderError(
+  provider: 'gemini' | 'groq' | 'openai',
+  err: unknown
+): ProviderRequestError {
+  if (err instanceof ProviderRequestError) return err;
+  const msg = err instanceof Error ? err.message : 'Provider execution failed';
+  return new ProviderRequestError({
+    provider,
+    category: 'transient',
+    code: `${provider.toUpperCase()}_UNEXPECTED_ERROR`,
+    message: msg,
+  });
 }
 
 /**
- * Grounded fallback when no LLM API key is configured or an upstream provider fails.
- * Uses only real authenticated TripSync data and clearly surfaces configuration status.
- */
-async function runGroundedFallback(
-  params: ProviderRunParams,
-  notice: string
-): Promise<SyncyChatApiResponse> {
-  const q = params.message.toLowerCase();
-  const { ctx, supabase } = params;
-  const firstName = ctx.profile.first_name;
-
-  // Expense add / split intent with an amount
-  const amountMatch = params.message.match(/(?:₹|rs\.?|inr|\$)?\s*(\d[\d,]*(?:\.\d+)?)/i);
-  const splitCountMatch = params.message.match(/(\d+)\s*(?:members?|people|friends|persons|ways)/i);
-
-  if (
-    (q.includes('add') || q.includes('log') || q.includes('record')) &&
-    (q.includes('expense') || q.includes('hotel') || q.includes('food') || q.includes('cab') || q.includes('split')) &&
-    amountMatch
-  ) {
-    const amount = Number(amountMatch[1].replace(/,/g, ''));
-    const participantCount = splitCountMatch ? Number(splitCountMatch[1]) : undefined;
-    const category = q.includes('hotel') || q.includes('stay')
-      ? 'Accommodation'
-      : q.includes('food') || q.includes('dinner') || q.includes('lunch')
-        ? 'Food'
-        : q.includes('cab') || q.includes('flight') || q.includes('train')
-          ? 'Transportation'
-          : 'Other';
-    const title = q.includes('hotel')
-      ? 'Hotel Stay'
-      : q.includes('dinner')
-        ? 'Group Dinner'
-        : q.includes('cab')
-          ? 'Cab Ride'
-          : `${category} Expense`;
-
-    const res = await executeSyncyTool(
-      'prepareExpenseEntry',
-      { title, amount, category, participantCount },
-      ctx,
-      supabase
-    );
-    if (res.proposal) {
-      return {
-        reply: `Got it, ${firstName}! Here's the expense preview — review and hit **Confirm & Add** when ready:`,
-        provider: 'fallback',
-        model: 'tripsync-grounded-fallback',
-        aiConfigured: false,
-        notice,
-        proposal: res.proposal,
-      };
-    }
-  }
-
-  if (q.includes('what if') || q.includes('simulate') || q.includes('scenario')) {
-    const res = await executeSyncyTool('simulateWhatIf', {}, ctx, supabase);
-    return {
-      reply: `Here's an interactive **What-If Simulator** for ${res.simulation?.destination || 'your trip'}. Adjust travelers, nights, or daily costs below without touching your actual expenses!`,
-      provider: 'fallback',
-      model: 'tripsync-grounded-fallback',
-      aiConfigured: false,
-      notice,
-      simulation: res.simulation,
-    };
-  }
-
-  if (q.includes('upcoming') || q.includes('how many') || q.includes('trips')) {
-    const upcoming = ctx.trips.filter((t) => t.status !== 'completed');
-    if (upcoming.length === 0) {
-      return {
-        reply: `Hey ${firstName}! You currently have **0 upcoming trips** in TripSync. Want me to help you set up a new trip?`,
-        provider: 'fallback',
-        model: 'tripsync-grounded-fallback',
-        aiConfigured: false,
-        notice,
-      };
-    }
-    const list = upcoming
-      .map(
-        (t) =>
-          `• **${t.name}** (${t.destination}) — ${t.start_date} to ${t.end_date}, ${t.member_count} member(s), spent ${formatCurrency(t.total_spent)} / ${formatCurrency(t.estimated_budget)}`
-      )
-      .join('\n');
-    return {
-      reply: `You have **${upcoming.length} upcoming/ongoing trip${upcoming.length === 1 ? '' : 's'}**, ${firstName}:\n${list}`,
-      provider: 'fallback',
-      model: 'tripsync-grounded-fallback',
-      aiConfigured: false,
-      notice,
-    };
-  }
-
-  if (q.includes('spent') || q.includes('expense') || q.includes('budget') || q.includes('owe') || q.includes('optimize')) {
-    const summaryRes = await executeSyncyTool('getExpenseSummary', {}, ctx, supabase);
-    const data = summaryRes.output as {
-      total_spent: number;
-      you_owe: number;
-      owed_to_you: number;
-      category_breakdown: Array<{ category: string; amount: number }>;
-    };
-    const cats =
-      data.category_breakdown.length > 0
-        ? data.category_breakdown
-            .map((c) => `• **${c.category}**: ${formatCurrency(c.amount)}`)
-            .join('\n')
-        : '• No expenses recorded yet.';
-    return {
-      reply: `Here's your live spending snapshot, ${firstName}:\n• **Total across trips:** ${formatCurrency(data.total_spent)}\n• **You owe:** ${formatCurrency(data.you_owe)} · **Owed to you:** ${formatCurrency(data.owed_to_you)}\n\n**By category:**\n${cats}`,
-      provider: 'fallback',
-      model: 'tripsync-grounded-fallback',
-      aiConfigured: false,
-      notice,
-    };
-  }
-
-  if (q.includes('nearby') || q.includes('places')) {
-    const dest = ctx.trips[0]?.destination;
-    if (!dest) {
-      return {
-        reply: `Tell me a city or create a trip first, and I'll look up places nearby for you!`,
-        provider: 'fallback',
-        model: 'tripsync-grounded-fallback',
-        aiConfigured: false,
-        notice,
-      };
-    }
-    const placesRes = await executeSyncyTool(
-      'searchNearbyPlaces',
-      { destination: dest },
-      ctx,
-      supabase
-    );
-    const out = placesRes.output as {
-      configured?: boolean;
-      places?: Array<{ name: string; rating: number | null; address: string }>;
-      message?: string;
-    };
-    if (out.configured && out.places && out.places.length > 0) {
-      const list = out.places
-        .slice(0, 5)
-        .map((p) => `• **${p.name}**${p.rating ? ` (${p.rating}★)` : ''} — ${p.address}`)
-        .join('\n');
-      return {
-        reply: `Top spots around **${dest}**:\n${list}`,
-        provider: 'fallback',
-        model: 'tripsync-grounded-fallback',
-        aiConfigured: false,
-        notice,
-      };
-    }
-    return {
-      reply: out.message || `I couldn't fetch live places right now. Try the Explore Nearby page!`,
-      provider: 'fallback',
-      model: 'tripsync-grounded-fallback',
-      aiConfigured: false,
-      notice,
-    };
-  }
-
-  if (q.includes('split') && amountMatch) {
-    const amount = Number(amountMatch[1].replace(/,/g, ''));
-    const count = splitCountMatch ? Number(splitCountMatch[1]) : ctx.trips[0]?.member_count || 2;
-    const splitRes = await executeSyncyTool(
-      'calculateExpenseSplit',
-      { amount, participantCount: count },
-      ctx,
-      supabase
-    );
-    const out = splitRes.output as { amount: number; participants: number; individual_share: number };
-    return {
-      reply: `Splitting **${formatCurrency(out.amount)}** equally across **${out.participants} people** comes to **${formatCurrency(out.individual_share)}** per person.`,
-      provider: 'fallback',
-      model: 'tripsync-grounded-fallback',
-      aiConfigured: false,
-      notice,
-    };
-  }
-
-  const reminderText =
-    ctx.reminders.length > 0
-      ? `\n\n**Heads up:**\n${ctx.reminders.map((r) => `• ${r.message}`).join('\n')}`
-      : '';
-
-  return {
-    reply: `Hey ${firstName}! You have **${ctx.totals.upcoming_count} upcoming trip(s)** and **${formatCurrency(ctx.totals.total_expenditure)}** in recorded expenses. Ask me to check trips, calculate splits, simulate a budget, or say e.g. *"Add a hotel expense of ₹1,500 split between 4 members"*.${reminderText}`,
-    provider: 'fallback',
-    model: 'tripsync-grounded-fallback',
-    aiConfigured: false,
-    notice,
-  };
-}
-
-/**
- * Provider-agnostic Syncy AI orchestrator.
+ * Zero-cost Syncy AI orchestrator with automatic failover:
+ *   Gemini (Primary free tier) -> Groq Qwen 3.8 27B (Secondary free tier) -> Grounded TripSync Fallback.
+ * Auth/configuration errors on the primary provider are handled separately and never silently masked.
  */
 export async function generateSyncyResponse(
-  params: ProviderRunParams
+  params: GenerateSyncyParams
 ): Promise<SyncyChatApiResponse> {
-  const cfg = getConfiguredProvider();
+  const cfg = resolveProviderEnvConfig();
+  const turnExecutor = createTurnToolExecutor(params.ctx, params.supabase);
+  const overallStartedAt = Date.now();
 
-  if (cfg.provider === 'fallback' || !cfg.apiKey) {
-    return runGroundedFallback(
-      params,
-      'AI provider key not configured (set GEMINI_API_KEY or OPENAI_API_KEY) — running grounded TripSync data mode.'
-    );
-  }
-
-  try {
-    if (cfg.provider === 'gemini') {
-      return await runGeminiProvider(params, cfg.apiKey, cfg.model);
+  // Explicit OpenAI mode (only when user explicitly configures SYNCY_AI_PROVIDER=openai)
+  if (cfg.preferred === 'openai') {
+    if (!cfg.openai.apiKey) {
+      return runGroundedFallback({
+        message: params.message,
+        ctx: params.ctx,
+        supabase: params.supabase,
+        notice: 'OpenAI provider selected without OPENAI_API_KEY — using grounded TripSync fallback.',
+        turnExecutor,
+      });
     }
-    return await runOpenAIProvider(params, cfg.apiKey, cfg.model);
-  } catch (err: unknown) {
-    const code = err instanceof Error ? err.message : 'PROVIDER_ERROR';
-    const notice =
-      code === 'RATE_LIMIT'
-        ? 'AI provider rate limit hit — temporarily using grounded TripSync fallback.'
-        : 'AI provider unavailable right now — using grounded TripSync fallback.';
-    return runGroundedFallback(params, notice);
+    try {
+      const res = await runOpenAIProvider({
+        params,
+        apiKey: cfg.openai.apiKey,
+        model: cfg.openai.model,
+        turnExecutor,
+        fetchImpl: params.fetchImpl,
+      });
+      recordProviderSuccess('openai', cfg.openai.model, res.durationMs);
+      logSyncyProviderEvent({
+        event: 'provider_success',
+        provider: 'openai',
+        model: cfg.openai.model,
+        durationMs: res.durationMs,
+        httpStatus: 200,
+        retryCount: res.retryCount,
+        toolCallCount: res.toolCallCount,
+      });
+      return res.response;
+    } catch (err: unknown) {
+      const pErr = toProviderError('openai', err);
+      recordProviderFailure('openai', cfg.openai.model, pErr, Date.now() - overallStartedAt);
+      logSyncyProviderEvent({
+        event: 'fallback_used',
+        provider: 'fallback',
+        model: 'tripsync-grounded-fallback',
+        durationMs: Date.now() - overallStartedAt,
+        httpStatus: pErr.httpStatus,
+        timeout: pErr.isTimeout,
+        retryCount: pErr.retryCount,
+        toolCallCount: turnExecutor.getToolCallCount(),
+        fallbackReason: pErr.code,
+      });
+      return runGroundedFallback({
+        message: params.message,
+        ctx: params.ctx,
+        supabase: params.supabase,
+        notice: 'AI provider unavailable right now — using grounded TripSync fallback.',
+        turnExecutor,
+      });
+    }
   }
+
+  let primaryFailoverReason: string | null = null;
+  let geminiNotice: string | null = null;
+
+  // Step 1: Try Google Gemini primary (when preferred is 'auto' or 'gemini')
+  if (cfg.preferred !== 'groq') {
+    if (!cfg.gemini.apiKey) {
+      primaryFailoverReason = 'GEMINI_NOT_CONFIGURED';
+    } else if (isProviderInCooldown('gemini')) {
+      primaryFailoverReason = 'GEMINI_COOLDOWN';
+      logSyncyProviderEvent({
+        event: 'provider_failover',
+        provider: 'gemini',
+        model: cfg.gemini.model,
+        durationMs: 0,
+        retryCount: 0,
+        failoverReason: 'GEMINI_COOLDOWN',
+        toolCallCount: 0,
+      });
+    } else {
+      const gStart = Date.now();
+      try {
+        const res = await runGeminiProvider({
+          params,
+          apiKey: cfg.gemini.apiKey,
+          model: cfg.gemini.model,
+          turnExecutor,
+          fetchImpl: params.fetchImpl,
+        });
+        recordProviderSuccess('gemini', cfg.gemini.model, res.durationMs);
+        logSyncyProviderEvent({
+          event: 'provider_success',
+          provider: 'gemini',
+          model: cfg.gemini.model,
+          durationMs: res.durationMs,
+          httpStatus: 200,
+          retryCount: res.retryCount,
+          toolCallCount: res.toolCallCount,
+        });
+        return res.response;
+      } catch (err: unknown) {
+        const gErr = toProviderError('gemini', err);
+        const gDuration = Date.now() - gStart;
+        recordProviderFailure('gemini', cfg.gemini.model, gErr, gDuration);
+
+        // Authentication / permanent configuration failures MUST NOT silently switch providers
+        if (gErr.category === 'auth_config') {
+          logSyncyProviderEvent({
+            event: 'provider_error',
+            provider: 'gemini',
+            model: cfg.gemini.model,
+            durationMs: gDuration,
+            httpStatus: gErr.httpStatus,
+            timeout: false,
+            retryCount: gErr.retryCount,
+            failoverReason: gErr.code,
+            toolCallCount: turnExecutor.getToolCallCount(),
+            fallbackReason: 'PRIMARY_AUTH_OR_CONFIG_ERROR',
+          });
+          return runGroundedFallback({
+            message: params.message,
+            ctx: params.ctx,
+            supabase: params.supabase,
+            notice:
+              'Primary AI provider configuration error — using grounded TripSync fallback.',
+            turnExecutor,
+          });
+        }
+
+        primaryFailoverReason = gErr.code;
+        geminiNotice =
+          gErr.category === 'rate_limit'
+            ? 'AI provider rate limit hit — temporarily using grounded TripSync fallback.'
+            : 'AI provider unavailable right now — using grounded TripSync fallback.';
+
+        logSyncyProviderEvent({
+          event: 'provider_failover',
+          provider: 'gemini',
+          model: cfg.gemini.model,
+          durationMs: gDuration,
+          httpStatus: gErr.httpStatus,
+          timeout: gErr.isTimeout,
+          retryCount: gErr.retryCount,
+          failoverReason: gErr.code,
+          toolCallCount: turnExecutor.getToolCallCount(),
+        });
+      }
+    }
+  }
+
+  // Step 2: Fail over to Groq Qwen 3.8 27B (free-tier secondary) if configured & allowed
+  const canTryGroq =
+    cfg.preferred === 'groq' || (cfg.preferred === 'auto' && Boolean(cfg.groq.apiKey));
+
+  if (canTryGroq) {
+    if (!cfg.groq.apiKey) {
+      logSyncyProviderEvent({
+        event: 'fallback_used',
+        provider: 'fallback',
+        model: 'tripsync-grounded-fallback',
+        durationMs: Date.now() - overallStartedAt,
+        retryCount: 0,
+        toolCallCount: turnExecutor.getToolCallCount(),
+        fallbackReason: 'GROQ_NOT_CONFIGURED',
+      });
+      return runGroundedFallback({
+        message: params.message,
+        ctx: params.ctx,
+        supabase: params.supabase,
+        notice:
+          'AI provider key not configured (set GEMINI_API_KEY or GROQ_API_KEY) — running grounded TripSync data mode.',
+        turnExecutor,
+      });
+    }
+
+    if (isProviderInCooldown('groq')) {
+      logSyncyProviderEvent({
+        event: 'fallback_used',
+        provider: 'fallback',
+        model: 'tripsync-grounded-fallback',
+        durationMs: Date.now() - overallStartedAt,
+        retryCount: 0,
+        failoverReason: primaryFailoverReason,
+        toolCallCount: turnExecutor.getToolCallCount(),
+        fallbackReason: 'GROQ_COOLDOWN',
+      });
+      return runGroundedFallback({
+        message: params.message,
+        ctx: params.ctx,
+        supabase: params.supabase,
+        notice:
+          geminiNotice ||
+          'AI provider rate limit hit — temporarily using grounded TripSync fallback.',
+        turnExecutor,
+      });
+    }
+
+    const qStart = Date.now();
+    try {
+      const res = await runGroqProvider({
+        params,
+        apiKey: cfg.groq.apiKey,
+        model: cfg.groq.model,
+        turnExecutor,
+        fetchImpl: params.fetchImpl,
+      });
+      recordProviderSuccess('groq', cfg.groq.model, res.durationMs);
+      logSyncyProviderEvent({
+        event: 'provider_success',
+        provider: 'groq',
+        model: cfg.groq.model,
+        durationMs: res.durationMs,
+        httpStatus: 200,
+        retryCount: res.retryCount,
+        failoverReason: primaryFailoverReason,
+        toolCallCount: res.toolCallCount,
+      });
+      return res.response;
+    } catch (err: unknown) {
+      const qErr = toProviderError('groq', err);
+      const qDuration = Date.now() - qStart;
+      recordProviderFailure('groq', cfg.groq.model, qErr, qDuration);
+
+      const fallbackReason = primaryFailoverReason
+        ? `${primaryFailoverReason}->${qErr.code}`
+        : qErr.code;
+
+      logSyncyProviderEvent({
+        event: 'fallback_used',
+        provider: 'fallback',
+        model: 'tripsync-grounded-fallback',
+        durationMs: Date.now() - overallStartedAt,
+        httpStatus: qErr.httpStatus,
+        timeout: qErr.isTimeout,
+        retryCount: qErr.retryCount,
+        failoverReason: primaryFailoverReason,
+        toolCallCount: turnExecutor.getToolCallCount(),
+        fallbackReason,
+      });
+
+      const notice =
+        qErr.category === 'auth_config'
+          ? 'Secondary AI provider configuration error — using grounded TripSync fallback.'
+          : qErr.category === 'rate_limit'
+            ? 'AI free-tier rate limit reached — temporarily using grounded TripSync fallback.'
+            : 'AI provider unavailable right now — using grounded TripSync fallback.';
+
+      return runGroundedFallback({
+        message: params.message,
+        ctx: params.ctx,
+        supabase: params.supabase,
+        notice,
+        turnExecutor,
+      });
+    }
+  }
+
+  // Step 3: Neither free provider is usable -> final grounded fallback (never auto-route to paid OpenAI)
+  const finalFallbackReason = primaryFailoverReason || 'NO_FREE_PROVIDER_CONFIGURED';
+  logSyncyProviderEvent({
+    event: 'fallback_used',
+    provider: 'fallback',
+    model: 'tripsync-grounded-fallback',
+    durationMs: Date.now() - overallStartedAt,
+    retryCount: 0,
+    failoverReason: primaryFailoverReason,
+    toolCallCount: turnExecutor.getToolCallCount(),
+    fallbackReason: finalFallbackReason,
+  });
+
+  const finalNotice =
+    !cfg.gemini.apiKey && !cfg.groq.apiKey
+      ? 'AI provider key not configured (set GEMINI_API_KEY or GROQ_API_KEY) — running grounded TripSync data mode.'
+      : geminiNotice || 'AI provider unavailable right now — using grounded TripSync fallback.';
+
+  return runGroundedFallback({
+    message: params.message,
+    ctx: params.ctx,
+    supabase: params.supabase,
+    notice: finalNotice,
+    turnExecutor,
+  });
 }

@@ -8,8 +8,8 @@ import { ArrowLeft, Globe2, ShieldAlert } from 'lucide-react';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers';
 import { buildMultiverseDestinations } from '@/features/multiverse/data/destinations';
-import type { MultiverseBuildResult } from '@/features/multiverse/types';
-import type { ItineraryItem, Trip, TripMember } from '@/types/database';
+import type { MultiverseActiveMember, MultiverseBuildResult } from '@/features/multiverse/types';
+import type { ItineraryItem, Trip } from '@/types/database';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -36,7 +36,7 @@ export default function TripMultiversePage() {
 
   const [loading, setLoading] = useState(true);
   const [authorized, setAuthorized] = useState(false);
-  const [memberCount, setMemberCount] = useState(0);
+  const [activeMembers, setActiveMembers] = useState<MultiverseActiveMember[]>([]);
   const [multiverseData, setMultiverseData] = useState<MultiverseBuildResult | null>(null);
 
   const loadTripContext = useCallback(async () => {
@@ -54,7 +54,7 @@ export default function TripMultiversePage() {
         supabase.from('trips').select('*').eq('id', tripId).maybeSingle(),
         supabase
           .from('trip_members')
-          .select('user_id, status')
+          .select('user_id, role, status, profile:profiles(id, full_name, avatar_url)')
           .eq('trip_id', tripId)
           .eq('status', 'active'),
         supabase
@@ -65,8 +65,8 @@ export default function TripMultiversePage() {
           .order('sort_order', { ascending: true }),
       ]);
 
-      const activeMembers = (memData || []) as Array<Pick<TripMember, 'user_id' | 'status'>>;
-      const isActiveMember = activeMembers.some((m) => m.user_id === user.id);
+      const fetchedMembers = (memData || []) as unknown as MultiverseActiveMember[];
+      const isActiveMember = fetchedMembers.some((m) => m.user_id === user.id);
 
       if (!tripData || !isActiveMember) {
         setAuthorized(false);
@@ -79,7 +79,7 @@ export default function TripMultiversePage() {
         (itinData || []) as ItineraryItem[]
       );
       setAuthorized(true);
-      setMemberCount(activeMembers.length);
+      setActiveMembers(fetchedMembers);
       setMultiverseData(built);
     } finally {
       setLoading(false);
@@ -121,5 +121,5 @@ export default function TripMultiversePage() {
     );
   }
 
-  return <MultiverseWorkspace data={multiverseData} memberCount={memberCount} />;
+  return <MultiverseWorkspace data={multiverseData} activeMembers={activeMembers} />;
 }

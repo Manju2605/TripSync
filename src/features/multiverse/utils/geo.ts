@@ -18,6 +18,32 @@ export function latLngToCartesian(
 }
 
 /**
+ * Inverse of `latLngToCartesian`: converts 3D Cartesian point on/around the globe
+ * back into geographic [lat, lng] degrees.
+ */
+export function cartesianToLatLng(
+  x: number,
+  y: number,
+  z: number
+): { lat: number; lng: number } {
+  const r = Math.hypot(x, y, z);
+  if (r < 1e-6) return { lat: 0, lng: 0 };
+
+  const cosTheta = Math.max(-1, Math.min(1, y / r));
+  const theta = Math.acos(cosTheta);
+  const lat = 90 - (theta * 180) / Math.PI;
+
+  let phi = Math.atan2(z, -x);
+  if (phi < 0) phi += Math.PI * 2;
+  const lng = (phi * 180) / Math.PI - 180;
+
+  return {
+    lat: Math.round(lat * 100) / 100,
+    lng: Math.round(lng * 100) / 100,
+  };
+}
+
+/**
  * Computes great-circle distance between two coordinates in kilometers.
  */
 export function haversineKm(

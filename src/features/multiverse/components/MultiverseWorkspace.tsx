@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
@@ -15,12 +15,20 @@ import {
   Calendar,
   AlertTriangle,
   Navigation,
+  Radio,
 } from 'lucide-react';
-import type { MultiverseBuildResult, MultiverseDestination } from '@/features/multiverse/types';
+import { useAuth } from '@/components/providers';
+import { useMultiverseMultiplayer } from '@/features/multiverse/hooks/useMultiverseMultiplayer';
+import type {
+  MultiverseActiveMember,
+  MultiverseBuildResult,
+  MultiverseDestination,
+} from '@/features/multiverse/types';
 import { formatCoords, haversineKm } from '@/features/multiverse/utils/geo';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { cn } from '@/lib/utils';
+import { cn, getInitials } from '@/lib/utils';
 
 const MultiverseGlobeCanvas = dynamic(
   () =>
@@ -55,7 +63,7 @@ function detectWebGLSupport(): boolean {
 
 interface MultiverseWorkspaceProps {
   data: MultiverseBuildResult;
-  memberCount: number;
+  activeMembers: MultiverseActiveMember[];
 }
 
 const KIND_LABELS: Record<MultiverseDestination['kind'], string> = {
@@ -65,12 +73,17 @@ const KIND_LABELS: Record<MultiverseDestination['kind'], string> = {
   curated: 'Featured World Hub',
 };
 
-export function MultiverseWorkspace({ data, memberCount }: MultiverseWorkspaceProps) {
+export function MultiverseWorkspace({ data, activeMembers }: MultiverseWorkspaceProps) {
+  const { user, profile } = useAuth();
   const { trip, destinations, originDestination, primaryDestination } = data;
 
-  const [selected, setSelected] = useState<MultiverseDestination | null>(
-    primaryDestination || destinations[0] || null
-  );
+  const initialFocus = primaryDestination || destinations[0] || null;
+  const [selected, setSelected] = useState<MultiverseDestination | null>(initialFocus);
+  const [focusCoords, setFocusCoords] = useState<{
+    lat: number;
+    lng: number;
+    nonce: number;
+  } | null>(null);
   const [cameraResetNonce, setCameraResetNonce] = useState(0);
   const [webglSupported, setWebglSupported] = useState(true);
   const [use2DFallback, setUse2DFallback] = useState(false);
@@ -80,6 +93,38 @@ export function MultiverseWorkspace({ data, memberCount }: MultiverseWorkspacePr
     setWebglSupported(supported);
     if (!supported) setUse2DFallback(true);
   }, []);
+
+  const { status, remotePeers, selfPeer, feed, publishMove } = useMultiverseMultiplayer({
+    tripId: trip.id,
+    userId: user?.id,
+    userName: profile?.full_name || user?.email?.split('@')[0] || 'Traveler',
+    avatarUrl: profile?.avatar_url,
+    activeMembers,
+    initialLat: initialFocus?.lat ?? 17.385,
+    initialLng: initialFocus?.lng ?? 78.4867,
+    initialDestinationName: initialFocus?.name ?? null,
+    enabled: Boolean(user?.id),
+  });
+
+  const handleSelectDestination = useCallback(
+    (dest: MultiverseDestination) => {
+      setSelected(dest);
+      publishMove(dest.lat, dest.lng, dest.name);
+    },
+    [publishMove]
+  );
+
+  const handleCameraMove = useCallback(
+    (lat: number, lng: number) => {
+      publishMove(lat, lng, selected?.name ?? null);
+    },
+    [publishMove, selected?.name]
+  );
+
+  const onlineExplorers = useMemo(
+    () => (selfPeer ? [selfPeer, ...remotePeers] : remotePeers),
+    [selfPeer, remotePeers]
+  );
 
   const distanceFromOrigin = useMemo(() => {
     if (!selected || !originDestination || selected.id === originDestination.id) return null;
@@ -104,8 +149,22 @@ export function MultiverseWorkspace({ data, memberCount }: MultiverseWorkspacePr
               <h1 className="text-sm font-bold tracking-wider text-white sm:text-base">
                 TRIPSYNC MULTIVERSE
               </h1>
-              <Badge className="border-cyan-400/30 bg-cyan-500/15 text-[10px] font-semibold text-cyan-300">
-                Phase 1 · Experimental
+              <Badge
+                className={cn(
+                  'gap-1 text-[10px] font-semibold',
+                  status === 'connected'
+                    ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
+                    : status === 'reconnecting'
+                      ? 'border-amber-400/35 bg-amber-500/15 text-amber-300'
+                      : 'border-cyan-400/30 bg-cyan-500/15 text-cyan-300'
+                )}
+              >
+                <Radio className="h-2.5 w-2.5 animate-pulse" />
+                {status === 'connected'
+                  ? `Live · ${onlineExplorers.length} online`
+                  : status === 'reconnecting'
+                    ? 'Reconnecting...'
+                    : 'Connecting...'}
               </Badge>
             </div>
             <p className="truncate text-[11px] text-slate-300/80">
@@ -118,7 +177,7 @@ export function MultiverseWorkspace({ data, memberCount }: MultiverseWorkspacePr
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline" className="border-white/15 bg-white/5 text-slate-200">
             <Users className="mr-1 h-3 w-3 text-cyan-300" />
-            {memberCount} member{memberCount === 1 ? '' : 's'}
+            {activeMembers.length} trip member{activeMembers.length === 1 ? '' : 's'}
           </Badge>
 
           {webglSupported && (
@@ -148,11 +207,7 @@ export function MultiverseWorkspace({ data, memberCount }: MultiverseWorkspacePr
             </Button>
           )}
 
-          <Button
-            size="sm"
-            asChild
-            className="bg-white/10 text-xs text-white hover:bg-white/20"
-          >
+          <Button size="sm" asChild className="bg-white/10 text-xs text-white hover:bg-white/20">
             <Link href={`/trips/${trip.id}`}>
               <ArrowLeft className="h-3.5 w-3.5" /> Exit to Trip
             </Link>
@@ -170,8 +225,11 @@ export function MultiverseWorkspace({ data, memberCount }: MultiverseWorkspacePr
               selectedDestination={selected}
               originDestination={originDestination}
               primaryDestination={primaryDestination}
+              peers={remotePeers}
+              focusCoords={focusCoords}
               cameraResetNonce={cameraResetNonce}
-              onSelectDestination={setSelected}
+              onSelectDestination={handleSelectDestination}
+              onCameraMove={handleCameraMove}
               onWebGLError={() => {
                 setWebglSupported(false);
                 setUse2DFallback(true);
@@ -191,11 +249,14 @@ export function MultiverseWorkspace({ data, memberCount }: MultiverseWorkspacePr
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:pr-[360px]">
                 {destinations.map((dest) => {
                   const isActive = selected?.id === dest.id;
+                  const viewingPeers = remotePeers.filter(
+                    (p) => p.focusedDestinationName === dest.name
+                  );
                   return (
                     <button
                       key={dest.id}
                       type="button"
-                      onClick={() => setSelected(dest)}
+                      onClick={() => handleSelectDestination(dest)}
                       className={cn(
                         'rounded-xl border p-3.5 text-left transition-all',
                         isActive
@@ -215,6 +276,14 @@ export function MultiverseWorkspace({ data, memberCount }: MultiverseWorkspacePr
                       <p className="mt-0.5 line-clamp-2 text-xs text-slate-300/80">
                         {dest.tagline}
                       </p>
+                      {viewingPeers.length > 0 && (
+                        <div className="mt-2 flex items-center gap-1.5 text-[10px] text-emerald-300">
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                          <span>
+                            {viewingPeers.map((p) => p.name.split(' ')[0]).join(', ')} exploring
+                          </span>
+                        </div>
+                      )}
                     </button>
                   );
                 })}
@@ -222,12 +291,81 @@ export function MultiverseWorkspace({ data, memberCount }: MultiverseWorkspacePr
             </div>
           )}
 
-          {/* Subtle Drag Hint on 3D View */}
-          {!use2DFallback && (
-            <div className="pointer-events-none absolute left-4 top-4 hidden rounded-full border border-white/10 bg-[#061024]/75 px-3 py-1 text-[11px] text-slate-300 backdrop-blur-md sm:block">
-              Drag to orbit · Scroll to zoom · Click any glowing marker
+          {/* Online Explorers + Activity Feed Panel */}
+          <div className="pointer-events-auto z-20 hidden w-64 space-y-2 lg:absolute lg:left-4 lg:top-4 lg:block">
+            <div className="rounded-2xl border border-white/12 bg-[#061124]/85 p-3 backdrop-blur-xl">
+              <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-slate-300">
+                <span className="flex items-center gap-1.5">
+                  <Users className="h-3.5 w-3.5 text-cyan-400" />
+                  Online Explorers ({onlineExplorers.length})
+                </span>
+              </div>
+              <div className="max-h-40 space-y-1.5 overflow-y-auto">
+                {onlineExplorers.map((peer) => (
+                  <button
+                    key={peer.userId}
+                    type="button"
+                    onClick={() => {
+                      if (!peer.isSelf) {
+                        setFocusCoords({ lat: peer.lat, lng: peer.lng, nonce: Date.now() });
+                      }
+                    }}
+                    className={cn(
+                      'flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left text-xs transition-colors',
+                      peer.isSelf
+                        ? 'bg-white/[0.05] cursor-default'
+                        : 'bg-white/[0.03] hover:bg-white/[0.1]'
+                    )}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <div className="relative shrink-0">
+                        <Avatar className="h-6 w-6">
+                          <AvatarImage src={peer.avatarUrl ?? undefined} />
+                          <AvatarFallback
+                            className="text-[10px] font-bold text-slate-950"
+                            style={{ backgroundColor: peer.color }}
+                          >
+                            {getInitials(peer.name)}
+                          </AvatarFallback>
+                        </Avatar>
+                        <span
+                          className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-[#061124] bg-emerald-400"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-white">
+                          {peer.name.split(' ')[0]}
+                          {peer.isSelf ? ' (You)' : ''}
+                        </p>
+                        {peer.focusedDestinationName && (
+                          <p className="truncate text-[10px] text-cyan-300/80">
+                            {peer.focusedDestinationName}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    {!peer.isSelf && (
+                      <span className="shrink-0 text-[10px] text-cyan-300">Locate</span>
+                    )}
+                  </button>
+                ))}
+              </div>
             </div>
-          )}
+
+            {feed.length > 0 && (
+              <div className="space-y-1 rounded-xl border border-white/10 bg-[#061124]/80 px-3 py-2 backdrop-blur-xl">
+                {feed.slice(0, 2).map((ev) => (
+                  <div key={ev.id} className="flex items-center gap-2 text-[10px] text-slate-300">
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: ev.color }}
+                    />
+                    <span className="truncate">{ev.text}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Selected Destination Glass Panel */}
@@ -237,7 +375,7 @@ export function MultiverseWorkspace({ data, memberCount }: MultiverseWorkspacePr
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.22 }}
-            className="z-20 m-3 rounded-2xl border border-white/15 bg-[#081327]/90 p-4 backdrop-blur-xl shadow-2xl lg:absolute lg:right-4 lg:top-4 lg:m-0 lg:w-[340px]"
+            className="z-20 m-3 rounded-2xl border border-white/15 bg-[#081327]/90 p-4 shadow-2xl backdrop-blur-xl lg:absolute lg:right-4 lg:top-4 lg:m-0 lg:w-[340px]"
           >
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -332,7 +470,7 @@ export function MultiverseWorkspace({ data, memberCount }: MultiverseWorkspacePr
                 <button
                   key={dest.id}
                   type="button"
-                  onClick={() => setSelected(dest)}
+                  onClick={() => handleSelectDestination(dest)}
                   className={cn(
                     'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
                     active

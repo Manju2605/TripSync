@@ -5,8 +5,12 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Html, Line, OrbitControls, Stars } from '@react-three/drei';
 import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
-import type { MultiverseDestination } from '@/features/multiverse/types';
-import { buildGreatCircleArc, latLngToCartesian } from '@/features/multiverse/utils/geo';
+import type { MultiverseDestination, MultiversePeer } from '@/features/multiverse/types';
+import {
+  buildGreatCircleArc,
+  cartesianToLatLng,
+  latLngToCartesian,
+} from '@/features/multiverse/utils/geo';
 import { createMultiverseEarthTexture } from '@/features/multiverse/utils/globe-texture';
 
 const GLOBE_RADIUS = 1.72;
@@ -16,8 +20,11 @@ interface MultiverseGlobeCanvasProps {
   selectedDestination: MultiverseDestination | null;
   originDestination?: MultiverseDestination;
   primaryDestination?: MultiverseDestination;
+  peers: MultiversePeer[];
+  focusCoords: { lat: number; lng: number; nonce: number } | null;
   cameraResetNonce: number;
   onSelectDestination: (dest: MultiverseDestination) => void;
+  onCameraMove?: (lat: number, lng: number) => void;
   onWebGLError: () => void;
 }
 
@@ -123,7 +130,6 @@ function DestinationMarker({
 
   return (
     <group position={surfacePos}>
-      {/* Pulse Ring aligned to surface tangent */}
       <mesh ref={ringRef} quaternion={quaternion}>
         <ringGeometry args={[dotSize * 1.25, dotSize * 1.95, 24]} />
         <meshBasicMaterial
@@ -134,7 +140,6 @@ function DestinationMarker({
         />
       </mesh>
 
-      {/* Beacon Core */}
       <mesh
         onClick={(e) => {
           e.stopPropagation();
@@ -184,16 +189,88 @@ function DestinationMarker({
   );
 }
 
+/**
+ * Smoothly interpolated 3D explorer avatar pod gliding over the globe surface.
+ */
+function RemoteAvatarNode({ peer }: { peer: MultiversePeer }) {
+  const groupRef = useRef<THREE.Group>(null);
+  const targetDir = useMemo(() => {
+    const [x, y, z] = latLngToCartesian(peer.lat, peer.lng, 1);
+    return new THREE.Vector3(x, y, z).normalize();
+  }, [peer.lat, peer.lng]);
+
+  const currentDir = useRef<THREE.Vector3>(targetDir.clone());
+  const upVec = useMemo(() => new THREE.Vector3(0, 1, 0), []);
+  const orbitHeight = GLOBE_RADIUS + 0.16;
+
+  useFrame(({ clock }, delta) => {
+    if (!groupRef.current) return;
+    currentDir.current.lerp(targetDir, Math.min(1, delta * 5.5)).normalize();
+    const bob = Math.sin(clock.getElapsedTime() * 2.6 + peer.userId.length) * 0.015;
+    const pos = currentDir.current.clone().multiplyScalar(orbitHeight + bob);
+    groupRef.current.position.copy(pos);
+    groupRef.current.quaternion.setFromUnitVectors(upVec, currentDir.current);
+  });
+
+  const firstName = peer.name.split(/\s+/)[0] || 'Member';
+
+  return (
+    <group ref={groupRef}>
+      {/* Tether beam down toward surface */}
+      <mesh position={[0, -0.07, 0]}>
+        <cylinderGeometry args={[0.004, 0.004, 0.14, 8]} />
+        <meshBasicMaterial color={peer.color} transparent opacity={0.65} />
+      </mesh>
+
+      {/* Pod Core */}
+      <mesh>
+        <sphereGeometry args={[0.048, 18, 18]} />
+        <meshStandardMaterial
+          color="#f8fafc"
+          emissive={peer.color}
+          emissiveIntensity={0.85}
+          roughness={0.2}
+        />
+      </mesh>
+
+      {/* Halo Ring */}
+      <mesh rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[0.072, 0.009, 10, 28]} />
+        <meshBasicMaterial color={peer.color} />
+      </mesh>
+
+      <Html distanceFactor={5.4} position={[0, 0.12, 0]} center style={{ pointerEvents: 'none' }}>
+        <div className="flex items-center gap-1.5 whitespace-nowrap rounded-full border border-white/20 bg-[#061124]/90 px-2 py-0.5 text-[10px] font-semibold text-white shadow-lg backdrop-blur-md">
+          <span
+            className="h-2 w-2 rounded-full"
+            style={{ backgroundColor: peer.color }}
+          />
+          <span>{firstName}</span>
+          {peer.focusedDestinationName && (
+            <span className="text-[9px] font-normal text-cyan-200/80">
+              · {peer.focusedDestinationName}
+            </span>
+          )}
+        </div>
+      </Html>
+    </group>
+  );
+}
+
 function CameraTransitionRig({
   selectedDestination,
+  focusCoords,
   cameraResetNonce,
   isUserDragging,
   controlsRef,
+  onCameraMove,
 }: {
   selectedDestination: MultiverseDestination | null;
+  focusCoords: { lat: number; lng: number; nonce: number } | null;
   cameraResetNonce: number;
   isUserDragging: boolean;
   controlsRef: React.RefObject<OrbitControlsImpl | null>;
+  onCameraMove?: (lat: number, lng: number) => void;
 }) {
   const { camera } = useThree();
   const targetCamPos = useRef<THREE.Vector3 | null>(null);
@@ -214,6 +291,12 @@ function CameraTransitionRig({
   }, [selectedDestination]);
 
   useEffect(() => {
+    if (!focusCoords) return;
+    const [x, y, z] = latLngToCartesian(focusCoords.lat, focusCoords.lng, 3.85);
+    targetCamPos.current = new THREE.Vector3(x, y, z);
+  }, [focusCoords]);
+
+  useEffect(() => {
     if (cameraResetNonce === 0) return;
     targetCamPos.current = new THREE.Vector3(0.4, 1.35, 4.9);
   }, [cameraResetNonce]);
@@ -221,8 +304,17 @@ function CameraTransitionRig({
   useFrame((_, delta) => {
     if (isUserDragging) {
       targetCamPos.current = null;
+      if (onCameraMove) {
+        const { lat, lng } = cartesianToLatLng(
+          camera.position.x,
+          camera.position.y,
+          camera.position.z
+        );
+        onCameraMove(lat, lng);
+      }
       return;
     }
+
     if (!targetCamPos.current) return;
 
     const alpha = Math.min(1, delta * 3.4);
@@ -231,6 +323,14 @@ function CameraTransitionRig({
 
     if (camera.position.distanceTo(targetCamPos.current) < 0.03) {
       targetCamPos.current = null;
+      if (onCameraMove) {
+        const { lat, lng } = cartesianToLatLng(
+          camera.position.x,
+          camera.position.y,
+          camera.position.z
+        );
+        onCameraMove(lat, lng);
+      }
     }
   });
 
@@ -242,8 +342,11 @@ function MultiverseScene({
   selectedDestination,
   originDestination,
   primaryDestination,
+  peers,
+  focusCoords,
   cameraResetNonce,
   onSelectDestination,
+  onCameraMove,
 }: Omit<MultiverseGlobeCanvasProps, 'onWebGLError'>) {
   const earthTexture = useMemo(() => createMultiverseEarthTexture(), []);
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
@@ -278,7 +381,6 @@ function MultiverseScene({
       <Stars radius={55} depth={35} count={1800} factor={3.2} saturation={0.2} fade speed={0.4} />
 
       <group>
-        {/* Earth Sphere */}
         <mesh>
           <sphereGeometry args={[GLOBE_RADIUS, 64, 64]} />
           <meshStandardMaterial
@@ -290,7 +392,6 @@ function MultiverseScene({
           />
         </mesh>
 
-        {/* Subtle Orbital Halo Ring */}
         <mesh rotation={[Math.PI / 2.35, 0.18, 0]}>
           <ringGeometry args={[GLOBE_RADIUS + 0.42, GLOBE_RADIUS + 0.435, 96]} />
           <meshBasicMaterial
@@ -303,7 +404,6 @@ function MultiverseScene({
 
         <AtmosphereHalo />
 
-        {/* Great-Circle Route Arc between Origin and Trip Destination */}
         {routeArc && (
           <Line
             points={routeArc}
@@ -314,7 +414,6 @@ function MultiverseScene({
           />
         )}
 
-        {/* Destination Markers */}
         {destinations.map((dest) => (
           <DestinationMarker
             key={dest.id}
@@ -322,6 +421,10 @@ function MultiverseScene({
             selected={selectedDestination?.id === dest.id}
             onSelect={onSelectDestination}
           />
+        ))}
+
+        {peers.map((peer) => (
+          <RemoteAvatarNode key={peer.userId} peer={peer} />
         ))}
       </group>
 
@@ -334,7 +437,7 @@ function MultiverseScene({
         maxDistance={7.5}
         rotateSpeed={0.65}
         zoomSpeed={0.8}
-        autoRotate={!selectedDestination && !isDragging}
+        autoRotate={!selectedDestination && !isDragging && peers.length === 0}
         autoRotateSpeed={0.35}
         onStart={() => setIsDragging(true)}
         onEnd={() => setIsDragging(false)}
@@ -342,9 +445,11 @@ function MultiverseScene({
 
       <CameraTransitionRig
         selectedDestination={selectedDestination}
+        focusCoords={focusCoords}
         cameraResetNonce={cameraResetNonce}
         isUserDragging={isDragging}
         controlsRef={controlsRef}
+        onCameraMove={onCameraMove}
       />
     </>
   );
@@ -393,8 +498,11 @@ export function MultiverseGlobeCanvas(props: MultiverseGlobeCanvasProps) {
           selectedDestination={props.selectedDestination}
           originDestination={props.originDestination}
           primaryDestination={props.primaryDestination}
+          peers={props.peers}
+          focusCoords={props.focusCoords}
           cameraResetNonce={props.cameraResetNonce}
           onSelectDestination={props.onSelectDestination}
+          onCameraMove={props.onCameraMove}
         />
       </Canvas>
     </WebGLErrorBoundary>

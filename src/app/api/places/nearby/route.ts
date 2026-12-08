@@ -39,6 +39,11 @@ export async function GET(request: Request) {
   const destination = searchParams.get('destination')?.trim() || '';
   const query = searchParams.get('query')?.trim() || '';
   const type = searchParams.get('type') || 'tourist_attraction';
+  const originLatRaw = searchParams.get('originLat');
+  const originLngRaw = searchParams.get('originLng');
+  const originLat = originLatRaw !== null ? Number(originLatRaw) : NaN;
+  const originLng = originLngRaw !== null ? Number(originLngRaw) : NaN;
+  const hasOrigin = Number.isFinite(originLat) && Number.isFinite(originLng);
 
   const categoryText = TYPE_TO_QUERY[type] || type.replace(/_/g, ' ');
   const textQuery = query
@@ -84,7 +89,7 @@ export async function GET(request: Request) {
     }
 
     const rawPlaces = (data.places || []) as NewPlaceResult[];
-    const places = rawPlaces
+    const basePlaces = rawPlaces
       .filter((p) => p.location)
       .map((p) => ({
         place_id: p.id,
@@ -97,12 +102,97 @@ export async function GET(request: Request) {
         open_now: p.regularOpeningHours?.openNow ?? null,
         photo_reference: p.photos?.[0]?.name ?? null,
         types: p.types ?? [],
+        distance_meters: null as number | null,
+        duration_text: null as string | null,
       }));
 
-    const center =
-      places.length > 0 ? { lat: places[0].lat, lng: places[0].lng } : null;
+    let center: { lat: number; lng: number } | null = null;
+    if (hasOrigin) {
+      center = { lat: originLat, lng: originLng };
+    } else if (destination) {
+      // Geocode the trip destination itself so the first search result isn't 0 m away from itself
+      try {
+        const destRes = await fetch('https://places.googleapis.com/v1/places:searchText', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Goog-Api-Key': apiKey,
+            'X-Goog-FieldMask': 'places.location',
+          },
+          body: JSON.stringify({ textQuery: destination, maxResultCount: 1 }),
+        });
+        if (destRes.ok) {
+          const destData = await destRes.json();
+          const loc = destData?.places?.[0]?.location;
+          if (loc) center = { lat: loc.latitude, lng: loc.longitude };
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+    if (!center && basePlaces.length > 0) {
+      center = { lat: basePlaces[0].lat, lng: basePlaces[0].lng };
+    }
 
-    return NextResponse.json({ center, places });
+    // Try Google Routes API (Distance Matrix v2) when we have an origin and places
+    if (center && basePlaces.length > 0) {
+      try {
+        const matrixRes = await fetch(
+          'https://routes.googleapis.com/distanceMatrix/v2:computeRouteMatrix',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Goog-Api-Key': apiKey,
+              'X-Goog-FieldMask': 'originIndex,destinationIndex,distanceMeters,duration,condition',
+            },
+            body: JSON.stringify({
+              origins: [
+                {
+                  waypoint: {
+                    location: { latLng: { latitude: center.lat, longitude: center.lng } },
+                  },
+                },
+              ],
+              destinations: basePlaces.map((p) => ({
+                waypoint: {
+                  location: { latLng: { latitude: p.lat, longitude: p.lng } },
+                },
+              })),
+              travelMode: 'DRIVE',
+            }),
+          }
+        );
+
+        if (matrixRes.ok) {
+          const matrixText = await matrixRes.text();
+          const parsed = JSON.parse(matrixText);
+          const entries = Array.isArray(parsed) ? parsed : [];
+          for (const entry of entries) {
+            const idx = entry?.destinationIndex;
+            if (typeof idx === 'number' && basePlaces[idx]) {
+              if (typeof entry.distanceMeters === 'number') {
+                basePlaces[idx].distance_meters = entry.distanceMeters;
+              }
+              if (typeof entry.duration === 'string' && entry.duration.endsWith('s')) {
+                const secs = parseInt(entry.duration.slice(0, -1), 10);
+                if (Number.isFinite(secs) && secs > 0) {
+                  const mins = Math.max(1, Math.round(secs / 60));
+                  basePlaces[idx].duration_text =
+                    mins >= 60
+                      ? `${Math.floor(mins / 60)} hr ${mins % 60} min`
+                      : `${mins} min`;
+                }
+              }
+            }
+          }
+        }
+      } catch {
+        // Gracefully fall back to client-side Haversine distance if Routes API is not enabled
+      }
+    }
+
+    return NextResponse.json({ center, places: basePlaces });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Failed to query Google Places.';
     return NextResponse.json({ error: message }, { status: 500 });

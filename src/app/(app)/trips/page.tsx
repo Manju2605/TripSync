@@ -12,6 +12,7 @@ import {
   Copy,
   Users,
   Calendar,
+  CalendarDays,
   MapPin,
   Search,
   Loader2,
@@ -34,6 +35,7 @@ import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { EmptyState } from '@/components/ui/empty-state';
 import { EditTripDialog } from '@/components/trips/edit-trip-dialog';
+import { TripCalendarDialog } from '@/components/trips/trip-calendar-dialog';
 import {
   Dialog,
   DialogContent,
@@ -52,6 +54,7 @@ export default function TripsPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [createOpen, setCreateOpen] = useState(searchParams.get('create') === '1');
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const [editTrip, setEditTrip] = useState<TripWithMembers | null>(null);
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -208,7 +211,10 @@ export default function TripsPage() {
             Create new adventures, invite friends with trip codes, and manage your journeys.
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button variant="outline" onClick={() => setCalendarOpen(true)}>
+            <CalendarDays className="h-4 w-4" /> Calendar
+          </Button>
           <Button variant="outline" asChild>
             <Link href="/trips/join">
               <Ticket className="h-4 w-4" /> Join with Code
@@ -453,6 +459,12 @@ export default function TripsPage() {
         open={Boolean(editTrip)}
         onOpenChange={(o) => !o && setEditTrip(null)}
         onUpdated={loadTrips}
+      />
+
+      <TripCalendarDialog
+        open={calendarOpen}
+        onOpenChange={setCalendarOpen}
+        trips={trips}
       />
     </div>
   );

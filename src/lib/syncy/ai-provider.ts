@@ -42,14 +42,14 @@ function getConfiguredProvider(): {
     return {
       provider: 'gemini',
       apiKey: geminiKey,
-      model: process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash',
+      model: process.env.GEMINI_MODEL?.trim() || 'gemini-3.8-flash',
     };
   }
   if (geminiKey && !geminiKey.includes('your-')) {
     return {
       provider: 'gemini',
       apiKey: geminiKey,
-      model: process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash',
+      model: process.env.GEMINI_MODEL?.trim() || 'gemini-3.8-flash',
     };
   }
   if (openaiKey && !openaiKey.includes('your-')) {

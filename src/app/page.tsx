@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
 import {
@@ -14,9 +14,11 @@ import {
   ShieldCheck,
   Users,
   CheckCircle2,
+  PlayCircle,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { BrandLogo } from '@/components/layout/brand-logo';
+import { HowItWorksModal } from '@/components/help/how-it-works-modal';
 import { useAuth } from '@/components/providers';
 
 const features = [
@@ -66,6 +68,7 @@ const features = [
 
 export default function LandingPage() {
   const { user } = useAuth();
+  const [howItWorksOpen, setHowItWorksOpen] = useState(false);
 
   return (
     <div className="min-h-screen bg-background">
@@ -75,6 +78,14 @@ export default function LandingPage() {
           <BrandLogo href="/" size="md" wordmarkClassName="text-xl" />
 
           <div className="flex items-center gap-3">
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setHowItWorksOpen(true)}
+              className="hidden sm:inline-flex text-cyan-600 hover:text-cyan-500 dark:text-cyan-300"
+            >
+              <PlayCircle className="h-4 w-4" /> How It Works
+            </Button>
             {user ? (
               <Button asChild>
                 <Link href="/dashboard">
@@ -132,6 +143,15 @@ export default function LandingPage() {
               </Button>
               <Button size="lg" variant="outline" className="h-12 px-7 text-base" asChild>
                 <Link href="/trips/join">Join Trip with Code</Link>
+              </Button>
+              <Button
+                type="button"
+                size="lg"
+                variant="outline"
+                onClick={() => setHowItWorksOpen(true)}
+                className="h-12 border-cyan-400/50 bg-cyan-500/10 px-6 text-base text-cyan-600 shadow-[0_0_20px_rgba(34,211,238,0.15)] transition-all hover:-translate-y-0.5 hover:border-cyan-400 hover:bg-cyan-500/20 dark:text-cyan-300 dark:hover:text-white active:scale-[0.98]"
+              >
+                <PlayCircle className="h-4 w-4" /> See How It Works
               </Button>
             </div>
 
@@ -194,6 +214,8 @@ export default function LandingPage() {
           © {new Date().getFullYear()} TripSync. Built with Next.js, Supabase, Google Maps &amp; YouTube.
         </div>
       </footer>
+
+      <HowItWorksModal open={howItWorksOpen} onClose={() => setHowItWorksOpen(false)} />
     </div>
   );
 }

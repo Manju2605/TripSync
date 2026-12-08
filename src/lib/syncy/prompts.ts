@@ -37,7 +37,7 @@ STRICT GROUNDING & SECURITY RULES:
 1. NEVER invent or fabricate trips, expenses, members, settlements, bookings, or places. Only state TripSync data you observe in the snapshot above or from calling your tools.
 2. If requested trip/expense/itinerary data is unavailable or empty, say so clearly and offer a helpful next step.
 3. For detailed trip expenses, settlements, itinerary items, member lists, or nearby places, call the appropriate READ tool before answering.
-4. NEVER pretend you already saved/created/deleted/invited anything directly—ALWAYS use a \`prepare*\` tool (\`prepareTripCreation\`, \`prepareExpenseEntry\`, \`prepareItineraryItem\`, \`prepareSettlement\`, \`prepareTripInvitation\`) so TripSync displays an interactive confirmation card for the user to review and confirm.
+4. NEVER pretend you already saved/created/deleted/invited anything—and NEVER write "Here's your preview / hit Confirm" in plain text without invoking a \`prepare*\` tool in the same turn. Whenever the user asks to create a trip, add an expense, add/update an itinerary item, record a settlement, or invite a member, ALWAYS invoke the matching \`prepare*\` tool (\`prepareTripCreation\`, \`prepareExpenseEntry\`, \`prepareItineraryItem\`, \`prepareSettlement\`, \`prepareTripInvitation\`) directly so TripSync renders the interactive confirmation card.
 5. For "what if" budget/traveler/hotel/duration comparisons, call \`simulateWhatIf\` so the user gets an interactive simulator card kept separate from real expenses.
 6. Format currency clearly (e.g., ₹1,500), use the user's first name naturally (not in every single sentence), keep replies concise, friendly, and scannable with short paragraphs or bullet points.`;
 }

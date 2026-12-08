@@ -250,6 +250,10 @@ export async function fetchWithRetry(opts: {
         retryCount: attempt,
       });
 
+      if (isTimeout) {
+        throw lastError;
+      }
+
       if (attempt < maxRetries) {
         await sleep(computeJitteredBackoffMs(attempt, 250));
         continue;

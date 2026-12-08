@@ -1,4 +1,5 @@
 import type { SyncyUserContext } from '@/lib/syncy/context';
+import { ensureActionProposalIfPromised } from '@/lib/syncy/fallback';
 import { buildSyncySystemPrompt } from '@/lib/syncy/prompts';
 import { SYNCY_TOOL_DEFINITIONS } from '@/lib/syncy/tools';
 import type { SyncyChatApiResponse } from '@/lib/syncy/types';
@@ -125,6 +126,15 @@ export async function runGeminiProvider(opts: {
         .map((p) => p.text || '')
         .join('\n')
         .trim();
+
+      if (!turnExecutor.getLatestProposal()) {
+        await ensureActionProposalIfPromised({
+          message: params.message,
+          reply: replyText,
+          ctx: params.ctx,
+          turnExecutor,
+        });
+      }
 
       return {
         response: {

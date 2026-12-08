@@ -1,4 +1,5 @@
 import type { SyncyUserContext } from '@/lib/syncy/context';
+import { ensureActionProposalIfPromised } from '@/lib/syncy/fallback';
 import { buildSyncySystemPrompt } from '@/lib/syncy/prompts';
 import { SYNCY_TOOL_DEFINITIONS } from '@/lib/syncy/tools';
 import type { SyncyChatApiResponse } from '@/lib/syncy/types';
@@ -87,6 +88,8 @@ export async function runGroqProvider(opts: {
     },
   }));
 
+  let nudgedMissingTool = false;
+
   for (let round = 0; round < 4; round++) {
     const requestBody: Record<string, unknown> = {
       model,
@@ -94,7 +97,7 @@ export async function runGroqProvider(opts: {
       max_tokens: 900,
       messages,
       tools: toolDeclarations,
-      tool_choice: 'auto',
+      tool_choice: nudgedMissingTool && round === 1 ? 'required' : 'auto',
       parallel_tool_calls: true,
     };
 
@@ -147,6 +150,35 @@ export async function runGroqProvider(opts: {
 
     if (toolCalls.length === 0) {
       const cleaned = stripThinkTags(msg?.content || '');
+
+      const promisedCardWithoutTool =
+        round === 0 &&
+        !nudgedMissingTool &&
+        !turnExecutor.getLatestProposal() &&
+        /(confirm\s*&|confirmation card|trip preview|expense preview|hit\s+\*{0,2}confirm|tap\s+\*{0,2}confirm)/i.test(
+          cleaned
+        );
+
+      if (promisedCardWithoutTool) {
+        nudgedMissingTool = true;
+        messages.push({ role: 'assistant', content: cleaned });
+        messages.push({
+          role: 'user',
+          content:
+            'Call the appropriate prepare* function tool now so the interactive confirmation card renders in the UI.',
+        });
+        continue;
+      }
+
+      if (!turnExecutor.getLatestProposal()) {
+        await ensureActionProposalIfPromised({
+          message: params.message,
+          reply: cleaned,
+          ctx: params.ctx,
+          turnExecutor,
+        });
+      }
+
       return {
         response: {
           reply: cleaned || 'All checked! Let me know what you want to do next.',

@@ -14,7 +14,7 @@ function addDaysIso(baseIso: string, days: number): string {
 /**
  * Extracts trip creation intent for offline/fallback resilience without writing to PostgreSQL.
  */
-function extractFallbackTripDraft(message: string, ctx: SyncyUserContext) {
+export function extractFallbackTripDraft(message: string, ctx: SyncyUserContext) {
   const namedMatch = message.match(
     /(?:named|called)\s+["']?([a-zA-Z0-9][a-zA-Z0-9\s\-]{1,50})["']?/i
   );
@@ -24,15 +24,28 @@ function extractFallbackTripDraft(message: string, ctx: SyncyUserContext) {
 
   const rawName = (namedMatch?.[1] || toMatch?.[1] || '').trim();
   const cleanName = rawName
-    .replace(/\b(?:from|starting|on|for|with)\b.*$/i, '')
+    .replace(/\b(?:from|starting|on|for|with|to)\b.*$/i, '')
     .trim();
 
   if (!cleanName) return null;
 
+  const fromMatch = message.match(
+    /\bfrom\s+([a-zA-Z][a-zA-Z\s\-]{1,40}?)(?=\s+(?:starting|start|on|from|\d{4}-\d{2}-\d{2}|to|with|budget)\b|$)/i
+  );
+  const dateMatches = message.match(/\b\d{4}-\d{2}-\d{2}\b/g) || [];
+  const budgetMatch = message.match(/\bbudget\s*(?:of|is|:)?\s*(?:₹|rs\.?|inr|\$)?\s*(\d[\d,]*)/i);
+
   const destination = cleanName;
-  const start_date = addDaysIso(ctx.today, 7);
-  const end_date = addDaysIso(ctx.today, 9);
-  const starting_location = ctx.trips[0]?.starting_location || 'Home';
+  const start_date = dateMatches[0] || addDaysIso(ctx.today, 7);
+  const end_date =
+    dateMatches[1] && dateMatches[1] >= start_date
+      ? dateMatches[1]
+      : addDaysIso(start_date, 2);
+  const starting_location =
+    fromMatch?.[1]?.trim() || ctx.trips[0]?.starting_location || 'Home';
+  const estimated_budget = budgetMatch
+    ? Math.max(0, Number(budgetMatch[1].replace(/,/g, '')) || 10000)
+    : 10000;
 
   return {
     name: cleanName.charAt(0).toUpperCase() + cleanName.slice(1),
@@ -40,8 +53,60 @@ function extractFallbackTripDraft(message: string, ctx: SyncyUserContext) {
     destination: destination.charAt(0).toUpperCase() + destination.slice(1),
     start_date,
     end_date,
-    estimated_budget: 10000,
+    estimated_budget,
   };
+}
+
+/**
+ * Last-resort safeguard: if an LLM responds with "Here's your trip/expense preview — hit Confirm"
+ * in plain text without invoking a prepare* tool, hydrate the confirmation proposal locally.
+ */
+export async function ensureActionProposalIfPromised(opts: {
+  message: string;
+  reply: string;
+  ctx: SyncyUserContext;
+  turnExecutor: TurnToolExecutor;
+}): Promise<void> {
+  const { message, reply, ctx, turnExecutor } = opts;
+  if (turnExecutor.getLatestProposal()) return;
+
+  const promisedCard = /(confirm\s*&|confirmation card|trip preview|expense preview|hit\s+\*{0,2}confirm|tap\s+\*{0,2}confirm)/i.test(
+    reply
+  );
+  if (!promisedCard) return;
+
+  const q = message.toLowerCase();
+  if ((q.includes('add') || q.includes('create') || q.includes('plan')) && /\btrip\b/.test(q)) {
+    const draft = extractFallbackTripDraft(message, ctx);
+    if (draft) {
+      await turnExecutor.executeTool('prepareTripCreation', draft);
+      return;
+    }
+  }
+
+  const amountMatch = message.match(/(?:₹|rs\.?|inr|\$)?\s*(\d[\d,]*(?:\.\d+)?)/i);
+  const splitCountMatch = message.match(/(\d+)\s*(?:members?|people|friends|persons|ways)/i);
+  if (
+    (q.includes('add') || q.includes('log') || q.includes('record')) &&
+    (q.includes('expense') || q.includes('hotel') || q.includes('food') || q.includes('cab')) &&
+    amountMatch
+  ) {
+    const amount = Number(amountMatch[1].replace(/,/g, ''));
+    const participantCount = splitCountMatch ? Number(splitCountMatch[1]) : undefined;
+    const category = q.includes('hotel')
+      ? 'Accommodation'
+      : q.includes('food') || q.includes('dinner')
+        ? 'Food'
+        : q.includes('cab')
+          ? 'Transportation'
+          : 'Other';
+    await turnExecutor.executeTool('prepareExpenseEntry', {
+      title: q.includes('hotel') ? 'Hotel Stay' : `${category} Expense`,
+      amount,
+      category,
+      participantCount,
+    });
+  }
 }
 
 /**

@@ -29,6 +29,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Skeleton } from '@/components/ui/skeleton';
 import { EmptyState } from '@/components/ui/empty-state';
 import {
   Dialog,
@@ -357,9 +358,20 @@ export default function ExploreNearbyPage() {
                 </div>
               </Card>
             ) : loadingPlaces ? (
-              <div className="flex items-center justify-center py-16 text-sm text-muted-foreground">
-                <Loader2 className="mr-2 h-5 w-5 animate-spin" /> Discovering places in{' '}
-                {currentTrip?.destination}...
+              <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <Card key={i} className="overflow-hidden">
+                    <Skeleton className="h-40 w-full rounded-none" />
+                    <CardContent className="space-y-3 p-4">
+                      <Skeleton className="h-4 w-3/4" />
+                      <Skeleton className="h-3 w-full" />
+                      <div className="flex gap-2 pt-1">
+                        <Skeleton className="h-8 flex-1 rounded-lg" />
+                        <Skeleton className="h-8 w-8 rounded-lg" />
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
               </div>
             ) : sortedPlaces.length === 0 ? (
               <EmptyState

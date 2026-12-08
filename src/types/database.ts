@@ -204,6 +204,7 @@ export interface ItineraryItem {
   estimated_cost: number;
   travel_duration_minutes: number;
   notes: string | null;
+  is_completed?: boolean;
   created_by: string;
   created_at: string;
   updated_at: string;

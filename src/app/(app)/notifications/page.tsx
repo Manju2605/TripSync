@@ -11,6 +11,7 @@ import type { AppNotification } from '@/types/database';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Skeleton } from '@/components/ui/skeleton';
 import { EmptyState } from '@/components/ui/empty-state';
 import { cn } from '@/lib/utils';
 
@@ -138,8 +139,22 @@ export default function NotificationsPage() {
       </div>
 
       {loading ? (
-        <Card className="p-8 text-center text-sm text-muted-foreground">
-          Loading notifications...
+        <Card>
+          <CardContent className="divide-y p-0">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="flex items-start justify-between gap-4 p-4">
+                <div className="flex-1 space-y-2">
+                  <Skeleton className="h-4 w-44" />
+                  <Skeleton className="h-3.5 w-72 max-w-full" />
+                  <Skeleton className="h-3 w-24" />
+                </div>
+                <div className="flex gap-2">
+                  <Skeleton className="h-8 w-16 rounded-md" />
+                  <Skeleton className="h-8 w-8 rounded-md" />
+                </div>
+              </div>
+            ))}
+          </CardContent>
         </Card>
       ) : list.length === 0 ? (
         <EmptyState

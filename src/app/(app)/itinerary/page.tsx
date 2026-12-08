@@ -28,6 +28,8 @@ import {
   Pencil,
   ExternalLink,
   Check,
+  CheckCheck,
+  CheckCircle2,
   X,
   Loader2,
 } from 'lucide-react';
@@ -43,6 +45,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
+import { Progress } from '@/components/ui/progress';
+import { Skeleton } from '@/components/ui/skeleton';
 import { EmptyState } from '@/components/ui/empty-state';
 import {
   Dialog,
@@ -54,10 +58,14 @@ import {
 
 function SortableActivityCard({
   item,
+  completed,
+  onToggleComplete,
   onEdit,
   onDelete,
 }: {
   item: ItineraryItem;
+  completed: boolean;
+  onToggleComplete: (id: string) => void;
   onEdit: (item: ItineraryItem) => void;
   onDelete: (id: string) => void;
 }) {
@@ -74,7 +82,9 @@ function SortableActivityCard({
     <div
       ref={setNodeRef}
       style={style}
-      className="flex items-start gap-3 rounded-xl border bg-card p-4 shadow-sm"
+      className={`flex items-start gap-3 rounded-xl border bg-card p-4 shadow-sm transition-colors ${
+        completed ? 'border-emerald-500/30 bg-emerald-500/5' : ''
+      }`}
     >
       <button
         {...attributes}
@@ -85,6 +95,20 @@ function SortableActivityCard({
         <GripVertical className="h-4 w-4" />
       </button>
 
+      <button
+        type="button"
+        onClick={() => onToggleComplete(item.id)}
+        aria-label={completed ? `Mark "${item.activity}" as incomplete` : `Mark "${item.activity}" as completed`}
+        aria-pressed={completed}
+        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
+          completed
+            ? 'border-emerald-500 bg-emerald-500 text-white'
+            : 'border-muted-foreground/40 bg-background hover:border-primary'
+        }`}
+      >
+        {completed && <Check className="h-3.5 w-3.5 stroke-[2.5]" />}
+      </button>
+
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -93,7 +117,21 @@ function SortableActivityCard({
                 <Clock className="h-3 w-3" /> {item.start_time.slice(0, 5)}
               </Badge>
             )}
-            <h4 className="font-semibold text-foreground">{item.activity}</h4>
+            <h4
+              className={`font-semibold ${
+                completed ? 'text-muted-foreground line-through' : 'text-foreground'
+              }`}
+            >
+              {item.activity}
+            </h4>
+            {completed && (
+              <Badge
+                variant="outline"
+                className="border-emerald-500/40 bg-emerald-500/10 text-[10px] text-emerald-500"
+              >
+                Done
+              </Badge>
+            )}
           </div>
           {Number(item.estimated_cost) > 0 && (
             <span className="text-xs font-semibold text-accent">
@@ -144,6 +182,9 @@ export default function ItineraryPage() {
   const [items, setItems] = useState<ItineraryItem[]>([]);
   const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
   const [activeDay, setActiveDay] = useState(1);
+  const [loadingTrips, setLoadingTrips] = useState(true);
+  const [loadingItinerary, setLoadingItinerary] = useState(false);
+  const [completedMap, setCompletedMap] = useState<Record<string, boolean>>({});
 
   // Add/Edit Modal
   const [modalOpen, setModalOpen] = useState(false);
@@ -161,47 +202,83 @@ export default function ItineraryPage() {
   const sensors = useSensors(useSensor(PointerSensor));
 
   const loadTrips = useCallback(async () => {
-    if (!user || !isSupabaseConfigured()) return;
-    const supabase = createClient();
-    const { data: memRows } = await supabase
-      .from('trip_members')
-      .select('trip_id')
-      .eq('user_id', user.id)
-      .eq('status', 'active');
-
-    const ids = (memRows || []).map((r) => r.trip_id);
-    if (ids.length === 0) return;
-
-    const { data } = await supabase.from('trips').select('*').in('id', ids);
-    const list = (data || []) as Trip[];
-    setTrips(list);
-    if (!selectedTripId && list.length > 0) setSelectedTripId(list[0].id);
-  }, [user, selectedTripId]);
-
-  const loadItinerary = useCallback(async () => {
-    if (!selectedTripId || !isSupabaseConfigured()) return;
-    const supabase = createClient();
-    const [{ data: memData }, { data: itemData }, { data: sugData }] = await Promise.all([
-      supabase
+    if (!user || !isSupabaseConfigured()) {
+      setLoadingTrips(false);
+      return;
+    }
+    setLoadingTrips(true);
+    try {
+      const supabase = createClient();
+      const { data: memRows } = await supabase
         .from('trip_members')
-        .select('*')
-        .eq('trip_id', selectedTripId)
-        .eq('status', 'active'),
-      supabase
-        .from('itinerary_items')
-        .select('*')
-        .eq('trip_id', selectedTripId)
-        .order('sort_order', { ascending: true }),
-      supabase
-        .from('place_suggestions')
-        .select('*, suggester:profiles!place_suggestions_suggested_by_fkey(*)')
-        .eq('trip_id', selectedTripId)
-        .eq('status', 'pending'),
-    ]);
+        .select('trip_id')
+        .eq('user_id', user.id)
+        .eq('status', 'active');
 
-    if (memData) setMembers(memData as TripMember[]);
-    if (itemData) setItems(itemData as ItineraryItem[]);
-    if (sugData) setSuggestions(sugData as PlaceSuggestion[]);
+      const ids = (memRows || []).map((r) => r.trip_id);
+      if (ids.length === 0) {
+        setTrips([]);
+        return;
+      }
+
+      const { data } = await supabase.from('trips').select('*').in('id', ids);
+      const list = (data || []) as Trip[];
+      setTrips(list);
+      if (list.length > 0) {
+        setSelectedTripId((prev) => prev || list[0].id);
+      }
+    } finally {
+      setLoadingTrips(false);
+    }
+  }, [user]);
+
+  const loadItinerary = useCallback(async (showLoader = false) => {
+    if (!selectedTripId || !isSupabaseConfigured()) return;
+    if (showLoader) setLoadingItinerary(true);
+    try {
+      const supabase = createClient();
+      const [{ data: memData }, { data: itemData }, { data: sugData }] = await Promise.all([
+        supabase
+          .from('trip_members')
+          .select('*')
+          .eq('trip_id', selectedTripId)
+          .eq('status', 'active'),
+        supabase
+          .from('itinerary_items')
+          .select('*')
+          .eq('trip_id', selectedTripId)
+          .order('sort_order', { ascending: true }),
+        supabase
+          .from('place_suggestions')
+          .select('*, suggester:profiles!place_suggestions_suggested_by_fkey(*)')
+          .eq('trip_id', selectedTripId)
+          .eq('status', 'pending'),
+      ]);
+
+      if (memData) setMembers(memData as TripMember[]);
+      if (itemData) {
+        const fetched = itemData as ItineraryItem[];
+        setItems(fetched);
+        // Merge any server-side is_completed flags with local fallback state
+        let stored: Record<string, boolean> = {};
+        try {
+          const raw = window.localStorage.getItem(`tripsync:itinerary-completed:${selectedTripId}`);
+          if (raw) stored = JSON.parse(raw) as Record<string, boolean>;
+        } catch {
+          stored = {};
+        }
+        const merged: Record<string, boolean> = { ...stored };
+        for (const it of fetched) {
+          if (typeof it.is_completed === 'boolean') {
+            merged[it.id] = it.is_completed;
+          }
+        }
+        setCompletedMap(merged);
+      }
+      if (sugData) setSuggestions(sugData as PlaceSuggestion[]);
+    } finally {
+      if (showLoader) setLoadingItinerary(false);
+    }
   }, [selectedTripId]);
 
   useEffect(() => {
@@ -209,7 +286,7 @@ export default function ItineraryPage() {
   }, [loadTrips]);
 
   useEffect(() => {
-    loadItinerary();
+    loadItinerary(true);
     if (!selectedTripId || !isSupabaseConfigured()) return;
     const supabase = createClient();
     const channel = supabase
@@ -217,7 +294,7 @@ export default function ItineraryPage() {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'itinerary_items', filter: `trip_id=eq.${selectedTripId}` },
-        () => loadItinerary()
+        () => loadItinerary(false)
       )
       .subscribe();
 
@@ -235,6 +312,58 @@ export default function ItineraryPage() {
     () => items.filter((i) => i.day_number === activeDay),
     [items, activeDay]
   );
+
+  const dayCompletedCount = useMemo(
+    () => dayItems.filter((i) => Boolean(completedMap[i.id])).length,
+    [dayItems, completedMap]
+  );
+  const isDayCompleted = dayItems.length > 0 && dayCompletedCount === dayItems.length;
+  const dayProgressPercent =
+    dayItems.length > 0 ? Math.round((dayCompletedCount / dayItems.length) * 100) : 0;
+
+  const persistCompletion = useCallback(
+    async (updates: Record<string, boolean>) => {
+      if (!selectedTripId) return;
+      const next = { ...completedMap, ...updates };
+      setCompletedMap(next);
+      try {
+        window.localStorage.setItem(
+          `tripsync:itinerary-completed:${selectedTripId}`,
+          JSON.stringify(next)
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+      if (!isSupabaseConfigured()) return;
+      const supabase = createClient();
+      await Promise.all(
+        Object.entries(updates).map(async ([id, value]) => {
+          await supabase.from('itinerary_items').update({ is_completed: value }).eq('id', id);
+        })
+      );
+    },
+    [completedMap, selectedTripId]
+  );
+
+  const handleToggleItemComplete = (id: string) => {
+    const nextVal = !completedMap[id];
+    void persistCompletion({ [id]: nextVal });
+  };
+
+  const handleToggleDayComplete = () => {
+    if (dayItems.length === 0) return;
+    const targetState = !isDayCompleted;
+    const updates: Record<string, boolean> = {};
+    for (const item of dayItems) {
+      updates[item.id] = targetState;
+    }
+    void persistCompletion(updates);
+    toast.success(
+      targetState
+        ? `Day ${activeDay} marked as completed!`
+        : `Day ${activeDay} checklist reset.`
+    );
+  };
 
   const dayCost = dayItems.reduce((sum, i) => sum + Number(i.estimated_cost || 0), 0);
   const totalTripItineraryCost = items.reduce((sum, i) => sum + Number(i.estimated_cost || 0), 0);
@@ -449,7 +578,28 @@ export default function ItineraryPage() {
         </div>
       </div>
 
-      {!selectedTripId ? (
+      {loadingTrips ? (
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-2">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <Skeleton key={i} className="h-9 w-28 rounded-xl" />
+            ))}
+          </div>
+          <Skeleton className="h-16 w-full rounded-xl" />
+          <div className="space-y-3">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <div key={i} className="flex items-start gap-3 rounded-xl border bg-card p-4">
+                <Skeleton className="mt-1 h-5 w-5 rounded-md" />
+                <div className="flex-1 space-y-2">
+                  <Skeleton className="h-4 w-48" />
+                  <Skeleton className="h-3 w-64" />
+                </div>
+                <Skeleton className="h-8 w-16 rounded-lg" />
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : !selectedTripId ? (
         <EmptyState
           icon={<CalendarDays className="h-6 w-6" />}
           title="No trips available"
@@ -465,17 +615,30 @@ export default function ItineraryPage() {
                 const dateLabel = currentTrip
                   ? format(addDays(parseISO(currentTrip.start_date), i), 'MMM d')
                   : '';
+                const itemsForDay = items.filter((it) => it.day_number === dayNum);
+                const doneForDay = itemsForDay.filter((it) => Boolean(completedMap[it.id])).length;
+                const dayDone = itemsForDay.length > 0 && doneForDay === itemsForDay.length;
                 return (
                   <button
                     key={dayNum}
                     onClick={() => setActiveDay(dayNum)}
-                    className={`rounded-xl px-4 py-2 text-xs font-semibold transition-all ${
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition-all ${
                       activeDay === dayNum
                         ? 'bg-primary text-primary-foreground shadow-sm'
+                        : dayDone
+                        ? 'border border-emerald-500/40 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20'
                         : 'border bg-card text-muted-foreground hover:bg-muted'
                     }`}
                   >
-                    Day {dayNum} {dateLabel ? `· ${dateLabel}` : ''}
+                    {dayDone && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
+                    <span>
+                      Day {dayNum} {dateLabel ? `· ${dateLabel}` : ''}
+                    </span>
+                    {itemsForDay.length > 0 && !dayDone && (
+                      <span className="rounded-full bg-background/20 px-1.5 py-0.5 text-[10px] font-bold">
+                        {doneForDay}/{itemsForDay.length}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -539,8 +702,50 @@ export default function ItineraryPage() {
             </Card>
           )}
 
+          {/* Day Checklist Progress Bar */}
+          {!loadingItinerary && dayItems.length > 0 && (
+            <Card className="border-border/70">
+              <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex-1 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-foreground">
+                      Day {activeDay} Checklist ({dayCompletedCount}/{dayItems.length} completed)
+                    </span>
+                    <span className="font-mono text-muted-foreground">{dayProgressPercent}%</span>
+                  </div>
+                  <Progress value={dayProgressPercent} className="h-2" />
+                </div>
+                <Button
+                  size="sm"
+                  variant={isDayCompleted ? 'accent' : 'outline'}
+                  onClick={handleToggleDayComplete}
+                  className="shrink-0 gap-1.5"
+                >
+                  <CheckCheck className="h-4 w-4" />
+                  {isDayCompleted ? `Day ${activeDay} Completed` : `Complete Day ${activeDay}`}
+                </Button>
+              </CardContent>
+            </Card>
+          )}
+
           {/* Day Activities with Drag & Drop */}
-          {dayItems.length === 0 ? (
+          {loadingItinerary ? (
+            <div className="space-y-3">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <div key={i} className="flex items-start gap-3 rounded-xl border bg-card p-4">
+                  <Skeleton className="mt-1 h-5 w-5 rounded-md" />
+                  <div className="flex-1 space-y-2">
+                    <div className="flex items-center gap-2">
+                      <Skeleton className="h-5 w-14 rounded-md" />
+                      <Skeleton className="h-4 w-44" />
+                    </div>
+                    <Skeleton className="h-3 w-56" />
+                  </div>
+                  <Skeleton className="h-8 w-16 rounded-lg" />
+                </div>
+              ))}
+            </div>
+          ) : dayItems.length === 0 ? (
             <EmptyState
               icon={<CalendarDays className="h-6 w-6" />}
               title={`Nothing planned for Day ${activeDay}`}
@@ -562,6 +767,8 @@ export default function ItineraryPage() {
                     <SortableActivityCard
                       key={item.id}
                       item={item}
+                      completed={Boolean(completedMap[item.id])}
+                      onToggleComplete={handleToggleItemComplete}
                       onEdit={openEditModal}
                       onDelete={handleDelete}
                     />

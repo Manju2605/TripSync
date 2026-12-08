@@ -42,14 +42,14 @@ function getConfiguredProvider(): {
     return {
       provider: 'gemini',
       apiKey: geminiKey,
-      model: process.env.GEMINI_MODEL?.trim() || 'gemini-3.8-flash',
+      model: process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash',
     };
   }
   if (geminiKey && !geminiKey.includes('your-')) {
     return {
       provider: 'gemini',
       apiKey: geminiKey,
-      model: process.env.GEMINI_MODEL?.trim() || 'gemini-3.8-flash',
+      model: process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash',
     };
   }
   if (openaiKey && !openaiKey.includes('your-')) {
@@ -65,7 +65,7 @@ function getConfiguredProvider(): {
 async function fetchWithTimeout(
   url: string,
   init: RequestInit,
-  timeoutMs = 18000
+  timeoutMs = 10000
 ): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -515,7 +515,24 @@ export async function generateSyncyResponse(
 
   try {
     if (cfg.provider === 'gemini') {
-      return await runGeminiProvider(params, cfg.apiKey, cfg.model);
+      const candidateModels = Array.from(
+        new Set([
+          cfg.model,
+          'gemini-3.5-flash',
+          'gemini-3.5-flash-lite',
+          'gemini-3.8-flash',
+          'gemini-3.7-flash',
+        ])
+      );
+      let lastErr: unknown;
+      for (const candidate of candidateModels) {
+        try {
+          return await runGeminiProvider(params, cfg.apiKey, candidate);
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      throw lastErr;
     }
     return await runOpenAIProvider(params, cfg.apiKey, cfg.model);
   } catch (err: unknown) {

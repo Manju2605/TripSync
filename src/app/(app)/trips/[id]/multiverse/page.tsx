@@ -9,7 +9,7 @@ import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers';
 import { buildMultiverseDestinations } from '@/features/multiverse/data/destinations';
 import type { MultiverseActiveMember, MultiverseBuildResult } from '@/features/multiverse/types';
-import type { ItineraryItem, Trip } from '@/types/database';
+import type { ItineraryItem, PlaceSuggestion, Trip } from '@/types/database';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -50,20 +50,27 @@ export default function TripMultiversePage() {
     setLoading(true);
     try {
       const supabase = createClient();
-      const [{ data: tripData }, { data: memData }, { data: itinData }] = await Promise.all([
-        supabase.from('trips').select('*').eq('id', tripId).maybeSingle(),
-        supabase
-          .from('trip_members')
-          .select('user_id, role, status, profile:profiles(id, full_name, avatar_url)')
-          .eq('trip_id', tripId)
-          .eq('status', 'active'),
-        supabase
-          .from('itinerary_items')
-          .select('*')
-          .eq('trip_id', tripId)
-          .order('day_number', { ascending: true })
-          .order('sort_order', { ascending: true }),
-      ]);
+      const [{ data: tripData }, { data: memData }, { data: itinData }, { data: placesData }] =
+        await Promise.all([
+          supabase.from('trips').select('*').eq('id', tripId).maybeSingle(),
+          supabase
+            .from('trip_members')
+            .select('user_id, role, status, profile:profiles(id, full_name, avatar_url)')
+            .eq('trip_id', tripId)
+            .eq('status', 'active'),
+          supabase
+            .from('itinerary_items')
+            .select('*')
+            .eq('trip_id', tripId)
+            .order('day_number', { ascending: true })
+            .order('sort_order', { ascending: true }),
+          supabase
+            .from('place_suggestions')
+            .select('*')
+            .eq('trip_id', tripId)
+            .in('status', ['approved', 'saved', 'pending'])
+            .order('created_at', { ascending: false }),
+        ]);
 
       const fetchedMembers = (memData || []) as unknown as MultiverseActiveMember[];
       const isActiveMember = fetchedMembers.some((m) => m.user_id === user.id);
@@ -76,7 +83,8 @@ export default function TripMultiversePage() {
 
       const built = buildMultiverseDestinations(
         tripData as Trip,
-        (itinData || []) as ItineraryItem[]
+        (itinData || []) as ItineraryItem[],
+        (placesData || []) as PlaceSuggestion[]
       );
       setAuthorized(true);
       setActiveMembers(fetchedMembers);

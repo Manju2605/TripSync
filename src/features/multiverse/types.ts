@@ -1,4 +1,4 @@
-import type { ItineraryItem, Trip, TripMember } from '@/types/database';
+import type { ItineraryItem, PlaceSuggestion, Trip, TripMember } from '@/types/database';
 
 export type DestinationKind = 'trip_origin' | 'trip_destination' | 'itinerary' | 'curated';
 
@@ -23,6 +23,7 @@ export interface MultiverseBuildResult {
   originDestination?: MultiverseDestination;
   primaryDestination?: MultiverseDestination;
   itineraryItems: ItineraryItem[];
+  placeSuggestions: PlaceSuggestion[];
 }
 
 export type MultiverseConnectionStatus =
@@ -51,3 +52,46 @@ export interface MultiverseFeedEvent {
 }
 
 export type MultiverseActiveMember = Pick<TripMember, 'user_id' | 'role' | 'status' | 'profile'>;
+
+export type MultiversePinCategory = 'spot' | 'stay' | 'food' | 'viewpoint' | 'activity';
+
+export interface MultiversePin {
+  id: string;
+  trip_id: string;
+  created_by: string;
+  title: string;
+  description: string;
+  destination_name: string | null;
+  category: MultiversePinCategory;
+  lat: number;
+  lng: number;
+  color: string;
+  created_at: string;
+  creatorName?: string;
+}
+
+export interface MultiversePinDraft {
+  title: string;
+  description: string;
+  destination_name?: string | null;
+  category: MultiversePinCategory;
+  lat: number;
+  lng: number;
+  color?: string;
+}
+
+export type MultiversePinPersistenceMode = 'checking' | 'postgres' | 'realtime-session';
+
+export type DestinationBiome = 'coastal' | 'alpine' | 'heritage' | 'metropolis';
+
+export interface NearbyExplorationSpot {
+  id: string;
+  name: string;
+  subtitle: string;
+  source: 'itinerary' | 'suggestion' | 'pin' | 'highlight';
+  lat: number;
+  lng: number;
+  distanceKm: number;
+  category?: MultiversePinCategory;
+  accentColor: string;
+}

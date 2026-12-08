@@ -1,5 +1,12 @@
-import type { ItineraryItem, Trip } from '@/types/database';
-import type { MultiverseBuildResult, MultiverseDestination } from '@/features/multiverse/types';
+import type { ItineraryItem, PlaceSuggestion, Trip } from '@/types/database';
+import type {
+  DestinationBiome,
+  MultiverseBuildResult,
+  MultiverseDestination,
+  MultiversePin,
+  NearbyExplorationSpot,
+} from '@/features/multiverse/types';
+import { haversineKm } from '@/features/multiverse/utils/geo';
 
 export const CURATED_DESTINATIONS: MultiverseDestination[] = [
   {
@@ -234,7 +241,8 @@ function findCoordsByName(
  */
 export function buildMultiverseDestinations(
   trip: Trip,
-  itineraryItems: ItineraryItem[]
+  itineraryItems: ItineraryItem[],
+  placeSuggestions: PlaceSuggestion[] = []
 ): MultiverseBuildResult {
   const destinations: MultiverseDestination[] = [];
 
@@ -347,5 +355,138 @@ export function buildMultiverseDestinations(
     originDestination,
     primaryDestination,
     itineraryItems,
+    placeSuggestions,
   };
+}
+
+/**
+ * Classifies a destination into a procedural 3D biome archetype for Phase 4 exploration.
+ */
+export function inferDestinationBiome(dest: MultiverseDestination): DestinationBiome {
+  const hay = `${dest.name} ${dest.region} ${dest.country} ${dest.tagline} ${dest.description}`.toLowerCase();
+  if (
+    /(goa|bali|santorini|beach|coast|island|ocean|lagoon|bay|sea|kochi|aegean|shore)/.test(hay)
+  ) {
+    return 'coastal';
+  }
+  if (
+    /(manali|alps|matterhorn|shimla|ladakh|leh|snow|glacier|alpine|peak|mountain|reykjavik|araku)/.test(
+      hay
+    )
+  ) {
+    return 'alpine';
+  }
+  if (
+    /(tokyo|singapore|dubai|london|new york|newyork|shibuya|skyline|neon|metropolis|bangalore|mumbai|delhi)/.test(
+      hay
+    )
+  ) {
+    return 'metropolis';
+  }
+  return 'heritage';
+}
+
+/**
+ * Gathers nearby saved trip itinerary items, saved place suggestions, shared pins,
+ * and curated highlights around the destination being explored.
+ */
+export function buildNearbyExplorationSpots({
+  destination,
+  itineraryItems,
+  placeSuggestions,
+  pins,
+}: {
+  destination: MultiverseDestination;
+  itineraryItems: ItineraryItem[];
+  placeSuggestions: PlaceSuggestion[];
+  pins: MultiversePin[];
+}): NearbyExplorationSpot[] {
+  const spots: NearbyExplorationSpot[] = [];
+  const seenNames = new Set<string>();
+
+  const pushUnique = (spot: NearbyExplorationSpot) => {
+    const key = spot.name.trim().toLowerCase();
+    if (!key || seenNames.has(key)) return;
+    seenNames.add(key);
+    spots.push(spot);
+  };
+
+  for (const pin of pins) {
+    const distanceKm = haversineKm(destination.lat, destination.lng, pin.lat, pin.lng);
+    const samePlaceName =
+      pin.destination_name?.toLowerCase() === destination.name.toLowerCase();
+    if (distanceKm <= 220 || samePlaceName) {
+      pushUnique({
+        id: `spot-pin-${pin.id}`,
+        name: pin.title,
+        subtitle: pin.description || `Shared pin by ${pin.creatorName || 'Member'}`,
+        source: 'pin',
+        lat: pin.lat,
+        lng: pin.lng,
+        distanceKm,
+        category: pin.category,
+        accentColor: pin.color,
+      });
+    }
+  }
+
+  for (const s of placeSuggestions) {
+    const distanceKm = haversineKm(destination.lat, destination.lng, s.latitude, s.longitude);
+    if (distanceKm <= 180) {
+      pushUnique({
+        id: `spot-sug-${s.id}`,
+        name: s.name,
+        subtitle: s.address || s.category || 'Saved Trip Place',
+        source: 'suggestion',
+        lat: s.latitude,
+        lng: s.longitude,
+        distanceKm,
+        category: 'spot',
+        accentColor: '#34d399',
+      });
+    }
+  }
+
+  for (const item of itineraryItems) {
+    if (item.latitude == null || item.longitude == null) continue;
+    const distanceKm = haversineKm(
+      destination.lat,
+      destination.lng,
+      item.latitude,
+      item.longitude
+    );
+    if (distanceKm <= 180) {
+      pushUnique({
+        id: `spot-itin-${item.id}`,
+        name: item.location_name,
+        subtitle: `Day ${item.day_number} · ${item.activity}`,
+        source: 'itinerary',
+        lat: item.latitude,
+        lng: item.longitude,
+        distanceKm,
+        category: 'activity',
+        accentColor: '#fbbf24',
+      });
+    }
+  }
+
+  // Fill out spatial scene anchors with destination highlights placed cleanly around center
+  destination.highlights.forEach((highlight, index) => {
+    const angle = (index / Math.max(1, destination.highlights.length)) * Math.PI * 2;
+    const offsetLat = destination.lat + Math.sin(angle) * 0.018;
+    const offsetLng = destination.lng + Math.cos(angle) * 0.018;
+    pushUnique({
+      id: `spot-hi-${destination.id}-${index}`,
+      name: highlight,
+      subtitle: `Featured highlight in ${destination.name}`,
+      source: 'highlight',
+      lat: Math.round(offsetLat * 10000) / 10000,
+      lng: Math.round(offsetLng * 10000) / 10000,
+      distanceKm: 2 + index,
+      category: 'viewpoint',
+      accentColor: destination.accentColor,
+    });
+  });
+
+  return spots.slice(0, 10);
 }

@@ -5,7 +5,11 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Html, Line, OrbitControls, Stars } from '@react-three/drei';
 import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
-import type { MultiverseDestination, MultiversePeer } from '@/features/multiverse/types';
+import type {
+  MultiverseDestination,
+  MultiversePeer,
+  MultiversePin,
+} from '@/features/multiverse/types';
 import {
   buildGreatCircleArc,
   cartesianToLatLng,
@@ -21,9 +25,14 @@ interface MultiverseGlobeCanvasProps {
   originDestination?: MultiverseDestination;
   primaryDestination?: MultiverseDestination;
   peers: MultiversePeer[];
+  pins: MultiversePin[];
+  selectedPin: MultiversePin | null;
+  dropPinMode: boolean;
   focusCoords: { lat: number; lng: number; nonce: number } | null;
   cameraResetNonce: number;
   onSelectDestination: (dest: MultiverseDestination) => void;
+  onSelectPin: (pin: MultiversePin) => void;
+  onDropPinAtCoords: (lat: number, lng: number) => void;
   onCameraMove?: (lat: number, lng: number) => void;
   onWebGLError: () => void;
 }
@@ -190,6 +199,98 @@ function DestinationMarker({
 }
 
 /**
+ * Interactive 3D crystal pin placed by trip members on the globe.
+ */
+function SharedPinMarker({
+  pin,
+  selected,
+  onSelect,
+}: {
+  pin: MultiversePin;
+  selected: boolean;
+  onSelect: (pin: MultiversePin) => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const headRef = useRef<THREE.Mesh>(null);
+  const groupRef = useRef<THREE.Group>(null);
+
+  const surfacePos = useMemo(
+    () => latLngToCartesian(pin.lat, pin.lng, GLOBE_RADIUS + 0.015),
+    [pin.lat, pin.lng]
+  );
+
+  const quaternion = useMemo(() => {
+    const normal = new THREE.Vector3(...surfacePos).normalize();
+    return new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
+  }, [surfacePos]);
+
+  useFrame(({ clock }) => {
+    if (!headRef.current) return;
+    headRef.current.rotation.y = clock.getElapsedTime() * 1.4;
+    headRef.current.position.y =
+      0.13 + Math.sin(clock.getElapsedTime() * 2.5 + pin.lat) * 0.01;
+  });
+
+  return (
+    <group ref={groupRef} position={surfacePos} quaternion={quaternion}>
+      {/* Pin base ring */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.005, 0]}>
+        <ringGeometry args={[0.025, 0.044, 20]} />
+        <meshBasicMaterial
+          color={pin.color}
+          transparent
+          opacity={selected ? 0.95 : 0.6}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+
+      {/* Stem */}
+      <mesh position={[0, 0.06, 0]}>
+        <cylinderGeometry args={[0.005, 0.003, 0.12, 8]} />
+        <meshBasicMaterial color={pin.color} />
+      </mesh>
+
+      {/* Faceted crystal head */}
+      <mesh
+        ref={headRef}
+        position={[0, 0.13, 0]}
+        scale={selected ? 1.35 : hovered ? 1.18 : 1}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect(pin);
+        }}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setHovered(true);
+          document.body.style.cursor = 'pointer';
+        }}
+        onPointerOut={() => {
+          setHovered(false);
+          document.body.style.cursor = 'auto';
+        }}
+      >
+        <octahedronGeometry args={[0.042, 0]} />
+        <meshStandardMaterial
+          color={selected ? '#ffffff' : pin.color}
+          emissive={pin.color}
+          emissiveIntensity={selected ? 1.8 : 1.0}
+          roughness={0.18}
+          metalness={0.2}
+        />
+      </mesh>
+
+      {(hovered || selected) && (
+        <Html distanceFactor={5.1} position={[0, 0.22, 0]} center style={{ pointerEvents: 'none' }}>
+          <div className="whitespace-nowrap rounded-full border border-white/25 bg-[#061124]/95 px-2 py-0.5 text-[10px] font-semibold text-white shadow-lg backdrop-blur-md">
+            <span style={{ color: pin.color }}>◆</span> {pin.title}
+          </div>
+        </Html>
+      )}
+    </group>
+  );
+}
+
+/**
  * Smoothly interpolated 3D explorer avatar pod gliding over the globe surface.
  */
 function RemoteAvatarNode({ peer }: { peer: MultiversePeer }) {
@@ -259,6 +360,7 @@ function RemoteAvatarNode({ peer }: { peer: MultiversePeer }) {
 
 function CameraTransitionRig({
   selectedDestination,
+  selectedPin,
   focusCoords,
   cameraResetNonce,
   isUserDragging,
@@ -266,6 +368,7 @@ function CameraTransitionRig({
   onCameraMove,
 }: {
   selectedDestination: MultiverseDestination | null;
+  selectedPin: MultiversePin | null;
   focusCoords: { lat: number; lng: number; nonce: number } | null;
   cameraResetNonce: number;
   isUserDragging: boolean;
@@ -289,6 +392,12 @@ function CameraTransitionRig({
     );
     targetCamPos.current = new THREE.Vector3(x, y, z);
   }, [selectedDestination]);
+
+  useEffect(() => {
+    if (!selectedPin) return;
+    const [x, y, z] = latLngToCartesian(selectedPin.lat, selectedPin.lng, 3.55);
+    targetCamPos.current = new THREE.Vector3(x, y, z);
+  }, [selectedPin]);
 
   useEffect(() => {
     if (!focusCoords) return;
@@ -343,9 +452,14 @@ function MultiverseScene({
   originDestination,
   primaryDestination,
   peers,
+  pins,
+  selectedPin,
+  dropPinMode,
   focusCoords,
   cameraResetNonce,
   onSelectDestination,
+  onSelectPin,
+  onDropPinAtCoords,
   onCameraMove,
 }: Omit<MultiverseGlobeCanvasProps, 'onWebGLError'>) {
   const earthTexture = useMemo(() => createMultiverseEarthTexture(), []);
@@ -381,7 +495,20 @@ function MultiverseScene({
       <Stars radius={55} depth={35} count={1800} factor={3.2} saturation={0.2} fade speed={0.4} />
 
       <group>
-        <mesh>
+        <mesh
+          onClick={(e) => {
+            if (!dropPinMode || e.delta > 5) return;
+            e.stopPropagation();
+            const { lat, lng } = cartesianToLatLng(e.point.x, e.point.y, e.point.z);
+            onDropPinAtCoords(lat, lng);
+          }}
+          onPointerOver={() => {
+            if (dropPinMode) document.body.style.cursor = 'crosshair';
+          }}
+          onPointerOut={() => {
+            document.body.style.cursor = 'auto';
+          }}
+        >
           <sphereGeometry args={[GLOBE_RADIUS, 64, 64]} />
           <meshStandardMaterial
             map={earthTexture}
@@ -423,6 +550,15 @@ function MultiverseScene({
           />
         ))}
 
+        {pins.map((pin) => (
+          <SharedPinMarker
+            key={pin.id}
+            pin={pin}
+            selected={selectedPin?.id === pin.id}
+            onSelect={onSelectPin}
+          />
+        ))}
+
         {peers.map((peer) => (
           <RemoteAvatarNode key={peer.userId} peer={peer} />
         ))}
@@ -437,7 +573,9 @@ function MultiverseScene({
         maxDistance={7.5}
         rotateSpeed={0.65}
         zoomSpeed={0.8}
-        autoRotate={!selectedDestination && !isDragging && peers.length === 0}
+        autoRotate={
+          !selectedDestination && !selectedPin && !dropPinMode && !isDragging && peers.length === 0
+        }
         autoRotateSpeed={0.35}
         onStart={() => setIsDragging(true)}
         onEnd={() => setIsDragging(false)}
@@ -445,6 +583,7 @@ function MultiverseScene({
 
       <CameraTransitionRig
         selectedDestination={selectedDestination}
+        selectedPin={selectedPin}
         focusCoords={focusCoords}
         cameraResetNonce={cameraResetNonce}
         isUserDragging={isDragging}
@@ -499,9 +638,14 @@ export function MultiverseGlobeCanvas(props: MultiverseGlobeCanvasProps) {
           originDestination={props.originDestination}
           primaryDestination={props.primaryDestination}
           peers={props.peers}
+          pins={props.pins}
+          selectedPin={props.selectedPin}
+          dropPinMode={props.dropPinMode}
           focusCoords={props.focusCoords}
           cameraResetNonce={props.cameraResetNonce}
           onSelectDestination={props.onSelectDestination}
+          onSelectPin={props.onSelectPin}
+          onDropPinAtCoords={props.onDropPinAtCoords}
           onCameraMove={props.onCameraMove}
         />
       </Canvas>

@@ -337,5 +337,6 @@ export function useMultiverseMultiplayer({
     selfPeer,
     feed,
     publishMove,
+    pushFeedEvent,
   };
 }

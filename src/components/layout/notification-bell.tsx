@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
-import { Bell, CheckCheck } from 'lucide-react';
+import { Bell, CheckCheck, Trash2 } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers';
@@ -77,6 +77,12 @@ export function NotificationBell() {
     setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
   };
 
+  const deleteNotification = async (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
+    setNotifications((prev) => prev.filter((n) => n.id !== id));
+    await fetch(`/api/notifications?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+  };
+
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
@@ -123,9 +129,19 @@ export function NotificationBell() {
               >
                 <div className="flex items-start justify-between gap-2">
                   <p className="text-xs font-semibold text-foreground">{item.title}</p>
-                  {!item.is_read && (
-                    <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-sky" />
-                  )}
+                  <div className="flex items-center gap-1.5">
+                    {!item.is_read && (
+                      <span className="h-2 w-2 shrink-0 rounded-full bg-sky" />
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => deleteNotification(e, item.id)}
+                      className="rounded p-0.5 text-muted-foreground hover:text-destructive"
+                      title="Delete notification"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
                 <p className="mt-0.5 text-xs text-muted-foreground line-clamp-2">
                   {item.message}

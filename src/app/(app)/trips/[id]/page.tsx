@@ -20,6 +20,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   Globe2,
+  Pencil,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { createClient } from '@/lib/supabase/client';
@@ -34,6 +35,7 @@ import { Progress } from '@/components/ui/progress';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { EditTripDialog } from '@/components/trips/edit-trip-dialog';
 import {
   Dialog,
   DialogContent,
@@ -54,6 +56,7 @@ export default function TripDetailPage() {
   const [payments, setPayments] = useState<SettlementPayment[]>([]);
   const [loading, setLoading] = useState(true);
   const [deleteTripOpen, setDeleteTripOpen] = useState(false);
+  const [editTripOpen, setEditTripOpen] = useState(false);
   const [wrapOpen, setWrapOpen] = useState(false);
   const [wrapping, setWrapping] = useState(false);
   const [memberToRemove, setMemberToRemove] = useState<TripMember | null>(null);
@@ -458,9 +461,14 @@ export default function TripDetailPage() {
         </CardContent>
       </Card>
 
-      {/* Bottom-Left Trip Actions (Trip Wrap & Delete Trip) */}
+      {/* Bottom-Left Trip Actions (Edit Trip, Trip Wrap & Delete Trip) */}
       {(isAdmin || isOwner) && (
         <div className="flex flex-wrap items-center justify-start gap-3 pt-2">
+          {isAdmin && (
+            <Button variant="outline" size="sm" onClick={() => setEditTripOpen(true)}>
+              <Pencil className="h-4 w-4" /> Edit Trip
+            </Button>
+          )}
           {isAdmin && (
             <Button
               variant={isCompleted ? 'outline' : 'accent'}
@@ -542,6 +550,13 @@ export default function TripDetailPage() {
         description={`Remove ${memberToRemove?.profile?.full_name || 'this member'} from the trip?`}
         confirmLabel="Remove"
         onConfirm={handleRemoveMember}
+      />
+
+      <EditTripDialog
+        trip={trip}
+        open={editTripOpen}
+        onOpenChange={setEditTripOpen}
+        onUpdated={loadTripDetails}
       />
     </div>
   );

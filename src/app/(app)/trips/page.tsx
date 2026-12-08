@@ -17,6 +17,7 @@ import {
   Loader2,
   Ticket,
   Upload,
+  Pencil,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
@@ -32,6 +33,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { EmptyState } from '@/components/ui/empty-state';
+import { EditTripDialog } from '@/components/trips/edit-trip-dialog';
 import {
   Dialog,
   DialogContent,
@@ -50,6 +52,7 @@ export default function TripsPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [createOpen, setCreateOpen] = useState(searchParams.get('create') === '1');
+  const [editTrip, setEditTrip] = useState<TripWithMembers | null>(null);
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -72,7 +75,24 @@ export default function TripsPage() {
       setLoading(false);
       return;
     }
-    setLoading(true);
+
+    const cacheKey = `tripsync_my_trips_${user.id}`;
+    let hadCache = false;
+    try {
+      const cached = localStorage.getItem(cacheKey);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) {
+          setTrips(parsed);
+          setLoading(false);
+          hadCache = true;
+        }
+      }
+    } catch {
+      // Ignore cache read error
+    }
+
+    if (!hadCache) setLoading(true);
     try {
       const supabase = createClient();
       const { data: memberRows } = await supabase
@@ -84,6 +104,11 @@ export default function TripsPage() {
       const tripIds = (memberRows || []).map((r) => r.trip_id);
       if (tripIds.length === 0) {
         setTrips([]);
+        try {
+          localStorage.removeItem(cacheKey);
+        } catch {
+          // Ignore
+        }
         return;
       }
 
@@ -93,7 +118,13 @@ export default function TripsPage() {
         .in('id', tripIds)
         .order('start_date', { ascending: false });
 
-      setTrips((data || []) as TripWithMembers[]);
+      const nextTrips = (data || []) as TripWithMembers[];
+      setTrips(nextTrips);
+      try {
+        localStorage.setItem(cacheKey, JSON.stringify(nextTrips));
+      } catch {
+        // Ignore cache write error
+      }
     } finally {
       setLoading(false);
     }
@@ -235,6 +266,23 @@ export default function TripsPage() {
                       />
                     )}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
+                    {(trip.created_by === user?.id ||
+                      (trip.trip_members || []).some(
+                        (m) => m.user_id === user?.id && (m.role === 'owner' || m.role === 'admin')
+                      )) && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setEditTrip(trip);
+                        }}
+                        className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-black/50 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-sm hover:bg-black/70"
+                        title="Edit trip name or cover image"
+                      >
+                        <Pencil className="h-3 w-3" /> Edit
+                      </button>
+                    )}
                     <button
                       onClick={(e) => copyCode(e, trip.join_code)}
                       className="absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-black/50 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-sm hover:bg-black/70"
@@ -399,6 +447,13 @@ export default function TripsPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <EditTripDialog
+        trip={editTrip}
+        open={Boolean(editTrip)}
+        onOpenChange={(o) => !o && setEditTrip(null)}
+        onUpdated={loadTrips}
+      />
     </div>
   );
 }

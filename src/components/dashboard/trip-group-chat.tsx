@@ -18,6 +18,7 @@ import {
   Info,
   Plus,
   X,
+  RefreshCw,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
@@ -68,6 +69,7 @@ export function TripGroupChat({
   const [selectedTripId, setSelectedTripId] = useState<string>('');
   const [messages, setMessages] = useState<StoredChatMessage[]>([]);
   const [loadingMsgs, setLoadingMsgs] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [input, setInput] = useState('');
 
   // Emoji Picker
@@ -417,18 +419,37 @@ export function TripGroupChat({
           </div>
         </div>
 
-        <select
-          value={selectedTripId}
-          onChange={(e) => setSelectedTripId(e.target.value)}
-          className="h-9 rounded-lg border border-input bg-background px-3 text-xs font-medium"
-          aria-label="Select trip chat"
-        >
-          {trips.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
-        </select>
+        <div className="flex items-center gap-2">
+          <select
+            value={selectedTripId}
+            onChange={(e) => setSelectedTripId(e.target.value)}
+            className="h-9 rounded-lg border border-input bg-background px-3 text-xs font-medium"
+            aria-label="Select trip chat"
+          >
+            {trips.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={refreshing}
+            onClick={async () => {
+              if (!selectedTripId) return;
+              setRefreshing(true);
+              await loadMessages(selectedTripId);
+              setRefreshing(false);
+              toast.success('Chat refreshed');
+            }}
+            title="Refresh messages"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            <span className="hidden sm:inline">Refresh</span>
+          </Button>
+        </div>
       </CardHeader>
 
       <CardContent className="flex flex-col p-0">

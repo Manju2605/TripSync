@@ -3,7 +3,8 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
 import { formatDistanceToNow } from 'date-fns';
-import { Bell, CheckCheck, ExternalLink } from 'lucide-react';
+import { Bell, CheckCheck, ExternalLink, Trash2 } from 'lucide-react';
+import { toast } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers';
 import type { AppNotification } from '@/types/database';
@@ -60,6 +61,31 @@ export default function NotificationsPage() {
     setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
   };
 
+  const deleteNotification = async (id: string) => {
+    setNotifications((prev) => prev.filter((n) => n.id !== id));
+    const res = await fetch(`/api/notifications?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) {
+      toast.error('Could not delete notification.');
+      loadNotifications();
+      return;
+    }
+    toast.success('Notification deleted');
+  };
+
+  const clearAllNotifications = async () => {
+    if (notifications.length === 0) return;
+    setNotifications([]);
+    const res = await fetch('/api/notifications?all=true', { method: 'DELETE' });
+    if (!res.ok) {
+      toast.error('Could not clear notifications.');
+      loadNotifications();
+      return;
+    }
+    toast.success('All notifications cleared');
+  };
+
   const list = filter === 'unread' ? notifications.filter((n) => !n.is_read) : notifications;
 
   return (
@@ -71,7 +97,7 @@ export default function NotificationsPage() {
             Stay up to date with trip joins, expenses, settlements, and group alerts.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
             variant={filter === 'all' ? 'default' : 'outline'}
@@ -89,6 +115,16 @@ export default function NotificationsPage() {
           <Button size="sm" variant="outline" onClick={markAllRead}>
             <CheckCheck className="h-4 w-4" /> Mark all read
           </Button>
+          {notifications.length > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="text-destructive hover:text-destructive"
+              onClick={clearAllNotifications}
+            >
+              <Trash2 className="h-4 w-4" /> Clear all
+            </Button>
+          )}
         </div>
       </div>
 
@@ -136,6 +172,15 @@ export default function NotificationsPage() {
                       Mark read
                     </Button>
                   )}
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                    onClick={() => deleteNotification(n.id)}
+                    title="Delete notification"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
                 </div>
               </div>
             ))}

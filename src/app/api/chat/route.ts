@@ -19,6 +19,11 @@ export interface PollData {
   options: PollOption[];
 }
 
+export interface MessageReaction {
+  user_id: string;
+  name: string;
+}
+
 export interface StoredChatMessage {
   id: string;
   trip_id: string;
@@ -28,9 +33,31 @@ export interface StoredChatMessage {
   message: string;
   message_type: 'text' | 'plan' | 'location' | 'poll';
   poll?: PollData;
+  reactions?: Record<string, MessageReaction[]>;
   edited_at?: string;
   read_by: ReadReceipt[];
   created_at: string;
+}
+
+// Per-trip promise queue to serialize read-modify-write storage updates
+const tripWriteLocks = new Map<string, Promise<void>>();
+
+async function withTripLock<T>(tripId: string, fn: () => Promise<T>): Promise<T> {
+  const previous = tripWriteLocks.get(tripId) || Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  tripWriteLocks.set(tripId, previous.then(() => current));
+  await previous;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (tripWriteLocks.get(tripId) === current) {
+      tripWriteLocks.delete(tripId);
+    }
+  }
 }
 
 async function verifyMember(tripId: string, userId: string) {
@@ -90,7 +117,10 @@ export async function GET(request: Request) {
     if (!isMember) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
     const messages = await readStorageChat(tripId);
-    return NextResponse.json({ messages });
+    return NextResponse.json(
+      { messages },
+      { headers: { 'Cache-Control': 'no-store, max-age=0' } }
+    );
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Failed to load chat';
     return NextResponse.json({ error: msg }, { status: 500 });
@@ -138,14 +168,17 @@ export async function POST(request: Request) {
       message: text,
       message_type: body.messageType || 'text',
       poll: body.poll,
+      reactions: {},
       read_by: [],
       created_at: new Date().toISOString(),
     };
 
-    const existing = await readStorageChat(tripId);
-    if (!existing.some((m) => m.id === newMsg.id)) {
-      await writeStorageChat(tripId, [...existing, newMsg]);
-    }
+    await withTripLock(tripId, async () => {
+      const existing = await readStorageChat(tripId);
+      if (!existing.some((m) => m.id === newMsg.id)) {
+        await writeStorageChat(tripId, [...existing, newMsg]);
+      }
+    });
 
     return NextResponse.json({ message: newMsg });
   } catch (err: unknown) {
@@ -157,11 +190,12 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   try {
     const body = (await request.json()) as {
-      action: 'edit' | 'vote' | 'mark-seen';
+      action: 'edit' | 'vote' | 'mark-seen' | 'react';
       tripId?: string;
       messageId?: string;
       newText?: string;
       optionId?: string;
+      emoji?: string;
     };
 
     const { action, tripId } = body;
@@ -185,73 +219,104 @@ export async function PATCH(request: Request) {
       .eq('id', user.id)
       .single();
 
-    const messages = await readStorageChat(tripId);
-    let updatedMessage: StoredChatMessage | null = null;
-    let changed = false;
+    const result = await withTripLock(tripId, async () => {
+      const messages = await readStorageChat(tripId);
+      let updatedMessage: StoredChatMessage | null = null;
+      let changed = false;
 
-    if (action === 'edit') {
-      const trimmed = body.newText?.trim();
-      if (!body.messageId || !trimmed) {
-        return NextResponse.json({ error: 'messageId and newText required' }, { status: 400 });
-      }
-      for (const m of messages) {
-        if (m.id === body.messageId && m.user_id === user.id) {
-          m.message = trimmed;
-          m.edited_at = new Date().toISOString();
-          updatedMessage = m;
-          changed = true;
-          break;
+      if (action === 'edit') {
+        const trimmed = body.newText?.trim();
+        if (!body.messageId || !trimmed) {
+          return { error: 'messageId and newText required', status: 400 as const };
         }
-      }
-    } else if (action === 'vote') {
-      if (!body.messageId || !body.optionId) {
-        return NextResponse.json({ error: 'messageId and optionId required' }, { status: 400 });
-      }
-      for (const m of messages) {
-        if (m.id === body.messageId && m.poll) {
-          const allowMulti = m.poll.allowMultiple;
-          m.poll.options = m.poll.options.map((opt) => {
-            const hasVoted = opt.votes.includes(user.id);
-            if (opt.id === body.optionId) {
-              return {
-                ...opt,
-                votes: hasVoted
-                  ? opt.votes.filter((id) => id !== user.id)
-                  : [...opt.votes, user.id],
-              };
+        for (const m of messages) {
+          if (m.id === body.messageId && m.user_id === user.id) {
+            m.message = trimmed;
+            m.edited_at = new Date().toISOString();
+            updatedMessage = m;
+            changed = true;
+            break;
+          }
+        }
+      } else if (action === 'vote') {
+        if (!body.messageId || !body.optionId) {
+          return { error: 'messageId and optionId required', status: 400 as const };
+        }
+        for (const m of messages) {
+          if (m.id === body.messageId && m.poll) {
+            const allowMulti = m.poll.allowMultiple;
+            m.poll.options = m.poll.options.map((opt) => {
+              const hasVoted = opt.votes.includes(user.id);
+              if (opt.id === body.optionId) {
+                return {
+                  ...opt,
+                  votes: hasVoted
+                    ? opt.votes.filter((id) => id !== user.id)
+                    : [...opt.votes, user.id],
+                };
+              }
+              return allowMulti
+                ? opt
+                : { ...opt, votes: opt.votes.filter((id) => id !== user.id) };
+            });
+            updatedMessage = m;
+            changed = true;
+            break;
+          }
+        }
+      } else if (action === 'react') {
+        if (!body.messageId || !body.emoji) {
+          return { error: 'messageId and emoji required', status: 400 as const };
+        }
+        const reactorName = profile?.full_name || 'Member';
+        for (const m of messages) {
+          if (m.id === body.messageId) {
+            const reactions = { ...(m.reactions || {}) };
+            const current = reactions[body.emoji] || [];
+            const exists = current.some((r) => r.user_id === user.id);
+            const nextList = exists
+              ? current.filter((r) => r.user_id !== user.id)
+              : [...current, { user_id: user.id, name: reactorName }];
+            if (nextList.length === 0) {
+              delete reactions[body.emoji];
+            } else {
+              reactions[body.emoji] = nextList;
             }
-            // If single-choice, remove user's vote from other options
-            return allowMulti
-              ? opt
-              : { ...opt, votes: opt.votes.filter((id) => id !== user.id) };
-          });
-          updatedMessage = m;
-          changed = true;
-          break;
+            m.reactions = reactions;
+            updatedMessage = m;
+            changed = true;
+            break;
+          }
+        }
+      } else if (action === 'mark-seen') {
+        const now = new Date().toISOString();
+        const readerName = profile?.full_name || 'Member';
+        for (const m of messages) {
+          if (
+            m.user_id !== user.id &&
+            !m.read_by.some((r) => r.user_id === user.id)
+          ) {
+            m.read_by.push({ user_id: user.id, name: readerName, seen_at: now });
+            changed = true;
+          }
         }
       }
-    } else if (action === 'mark-seen') {
-      const now = new Date().toISOString();
-      const readerName = profile?.full_name || 'Member';
-      for (const m of messages) {
-        if (
-          m.user_id !== user.id &&
-          !m.read_by.some((r) => r.user_id === user.id)
-        ) {
-          m.read_by.push({ user_id: user.id, name: readerName, seen_at: now });
-          changed = true;
-        }
+
+      if (changed) {
+        await writeStorageChat(tripId, messages);
       }
-    }
 
-    if (changed) {
-      await writeStorageChat(tripId, messages);
-    }
-
-    return NextResponse.json({
-      message: updatedMessage,
-      messages: action === 'mark-seen' ? messages : undefined,
+      return {
+        message: updatedMessage,
+        messages: action === 'mark-seen' ? messages : undefined,
+      };
     });
+
+    if ('error' in result) {
+      return NextResponse.json({ error: result.error }, { status: result.status });
+    }
+
+    return NextResponse.json(result);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Failed to update chat';
     return NextResponse.json({ error: msg }, { status: 500 });

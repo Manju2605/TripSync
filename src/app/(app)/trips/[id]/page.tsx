@@ -19,6 +19,7 @@ import {
   Shield,
   ArrowLeft,
   CheckCircle2,
+  Globe2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { createClient } from '@/lib/supabase/client';
@@ -272,7 +273,7 @@ export default function TripDetailPage() {
           </div>
 
           {/* Module Quick Links */}
-          <div className="grid grid-cols-2 gap-2.5 pt-2 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="grid grid-cols-2 gap-2.5 pt-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
             <Button variant="outline" size="sm" asChild>
               <Link href={`/expenses?tripId=${trip.id}`}>
                 <Wallet className="h-4 w-4 text-emerald" /> Expenses
@@ -301,6 +302,16 @@ export default function TripDetailPage() {
             <Button variant="outline" size="sm" asChild>
               <Link href={`/watch-party?tripId=${trip.id}`}>
                 <Music className="h-4 w-4 text-rose-500" /> Watch Party
+              </Link>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="border-cyan-500/40 bg-cyan-500/10 text-cyan-600 hover:bg-cyan-500/20 dark:text-cyan-300"
+              asChild
+            >
+              <Link href={`/trips/${trip.id}/multiverse`}>
+                <Globe2 className="h-4 w-4" /> Multiverse 3D
               </Link>
             </Button>
           </div>

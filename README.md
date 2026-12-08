@@ -51,7 +51,7 @@ Required variables:
 | `YOUTUBE_API_KEY` | Optional YouTube Data API v3 key |
 | `SYNCY_AI_PROVIDER` | AI provider mode (`auto`, `gemini`, `groq`, or `openai`; default `auto` fails over Gemini -> Groq -> grounded fallback) |
 | `GEMINI_API_KEY` | Server-only Google Gemini API key (primary free-tier provider for Syncy) |
-| `GEMINI_MODEL` | Optional Gemini model override (default `gemini-2.5-flash`) |
+| `GEMINI_MODEL` | Optional Gemini model override (default `gemini-3.5-flash`) |
 | `GEMINI_TIMEOUT_MS` | Optional Gemini request timeout in ms (default `9000`) |
 | `GROQ_API_KEY` | Server-only Groq API key (free-tier secondary provider at `https://api.groq.com/openai/v1`) |
 | `GROQ_MODEL` | Groq model ID (verified free-tier target: `qwen/qwen3.8-27b`) |

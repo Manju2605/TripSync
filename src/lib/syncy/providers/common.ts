@@ -11,7 +11,7 @@ import type {
 
 export type RemoteProviderName = Exclude<SyncyProviderName, 'fallback'>;
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash';
 export const DEFAULT_GROQ_MODEL = 'qwen/qwen3.8-27b';
 export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
 export const GROQ_BASE_URL = 'https://api.groq.com/openai/v1';

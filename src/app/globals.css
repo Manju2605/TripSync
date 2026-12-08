@@ -48,6 +48,163 @@
     --ring: 192 95% 56%;
   }
 
+  /* Neutral / Apple & Website Surface Themes */
+  [data-color-theme='apple'] {
+    --background: 240 11% 96%; /* #F5F5F7 Apple Light Canvas */
+    --foreground: 240 3% 12%; /* #1D1D1F */
+    --card: 0 0% 100%;
+    --card-foreground: 240 3% 12%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 3% 12%;
+    --primary: 211 100% 45%; /* Apple Blue */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 6% 90%;
+    --secondary-foreground: 240 3% 12%;
+    --muted: 240 6% 92%;
+    --muted-foreground: 240 3% 45%;
+    --accent: 211 100% 45%;
+    --accent-foreground: 0 0% 100%;
+    --border: 240 5% 87%;
+    --input: 240 5% 87%;
+    --ring: 211 100% 45%;
+  }
+  .dark[data-color-theme='apple'] {
+    --background: 240 3% 11%; /* #1C1C1E Space Grey */
+    --foreground: 240 6% 96%;
+    --card: 240 3% 16%; /* #28282B Elevated Grey */
+    --card-foreground: 240 6% 96%;
+    --popover: 240 3% 16%;
+    --popover-foreground: 240 6% 96%;
+    --primary: 211 100% 54%; /* #0A84FF iOS Blue */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 4% 22%;
+    --secondary-foreground: 240 6% 96%;
+    --muted: 240 4% 20%;
+    --muted-foreground: 240 4% 64%;
+    --accent: 211 100% 54%;
+    --accent-foreground: 0 0% 100%;
+    --border: 240 4% 24%;
+    --input: 240 4% 24%;
+    --ring: 211 100% 54%;
+  }
+
+  [data-color-theme='charcoal'] {
+    --background: 0 0% 98%;
+    --foreground: 240 6% 10%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 6% 10%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 6% 10%;
+    --primary: 240 6% 14%;
+    --primary-foreground: 0 0% 98%;
+    --secondary: 240 5% 91%;
+    --secondary-foreground: 240 6% 10%;
+    --muted: 240 5% 93%;
+    --muted-foreground: 240 4% 44%;
+    --accent: 240 5% 26%;
+    --accent-foreground: 0 0% 98%;
+    --border: 240 6% 88%;
+    --input: 240 6% 88%;
+    --ring: 240 6% 24%;
+  }
+  .dark[data-color-theme='charcoal'] {
+    --background: 240 6% 10%; /* #18181B Neutral Charcoal */
+    --foreground: 0 0% 96%;
+    --card: 240 5% 14%; /* #222226 Slate Grey */
+    --card-foreground: 0 0% 96%;
+    --popover: 240 5% 14%;
+    --popover-foreground: 0 0% 96%;
+    --primary: 0 0% 94%; /* Crisp Silver-White Primary */
+    --primary-foreground: 240 6% 10%;
+    --secondary: 240 4% 20%;
+    --secondary-foreground: 0 0% 96%;
+    --muted: 240 4% 19%;
+    --muted-foreground: 240 5% 64%;
+    --accent: 240 5% 64%;
+    --accent-foreground: 240 6% 10%;
+    --border: 240 4% 22%;
+    --input: 240 4% 22%;
+    --ring: 0 0% 82%;
+  }
+
+  [data-color-theme='obsidian'] {
+    --background: 0 0% 99%;
+    --foreground: 0 0% 6%;
+    --card: 0 0% 100%;
+    --card-foreground: 0 0% 6%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 0 0% 6%;
+    --primary: 0 0% 8%;
+    --primary-foreground: 0 0% 98%;
+    --secondary: 0 0% 92%;
+    --secondary-foreground: 0 0% 8%;
+    --muted: 0 0% 94%;
+    --muted-foreground: 0 0% 42%;
+    --accent: 0 0% 18%;
+    --accent-foreground: 0 0% 98%;
+    --border: 0 0% 88%;
+    --input: 0 0% 88%;
+    --ring: 0 0% 18%;
+  }
+  .dark[data-color-theme='obsidian'] {
+    --background: 0 0% 0%; /* Pure OLED Black */
+    --foreground: 0 0% 98%;
+    --card: 240 6% 6%; /* #0E0E10 Near-Black Card */
+    --card-foreground: 0 0% 98%;
+    --popover: 240 6% 6%;
+    --popover-foreground: 0 0% 98%;
+    --primary: 0 0% 98%; /* Pure White Accent */
+    --primary-foreground: 0 0% 4%;
+    --secondary: 240 4% 13%;
+    --secondary-foreground: 0 0% 98%;
+    --muted: 240 4% 12%;
+    --muted-foreground: 240 4% 62%;
+    --accent: 0 0% 85%;
+    --accent-foreground: 0 0% 6%;
+    --border: 240 4% 16%;
+    --input: 240 4% 16%;
+    --ring: 0 0% 90%;
+  }
+
+  [data-color-theme='stone'] {
+    --background: 36 20% 97%; /* Warm Studio Paper */
+    --foreground: 24 10% 14%;
+    --card: 0 0% 100%;
+    --card-foreground: 24 10% 14%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 24 10% 14%;
+    --primary: 24 10% 18%;
+    --primary-foreground: 36 20% 97%;
+    --secondary: 30 9% 89%;
+    --secondary-foreground: 24 10% 14%;
+    --muted: 30 10% 92%;
+    --muted-foreground: 25 6% 45%;
+    --accent: 28 24% 44%;
+    --accent-foreground: 0 0% 100%;
+    --border: 30 10% 86%;
+    --input: 30 10% 86%;
+    --ring: 24 10% 25%;
+  }
+  .dark[data-color-theme='stone'] {
+    --background: 30 5% 10%; /* #1A1918 Warm Grey */
+    --foreground: 36 18% 93%;
+    --card: 30 6% 14%; /* #252422 Warm Elevated Card */
+    --card-foreground: 36 18% 93%;
+    --popover: 30 6% 14%;
+    --popover-foreground: 36 18% 93%;
+    --primary: 34 24% 84%; /* Warm Titanium */
+    --primary-foreground: 30 6% 10%;
+    --secondary: 30 5% 20%;
+    --secondary-foreground: 36 18% 93%;
+    --muted: 30 5% 19%;
+    --muted-foreground: 30 6% 62%;
+    --accent: 32 35% 62%;
+    --accent-foreground: 30 6% 10%;
+    --border: 30 5% 22%;
+    --input: 30 5% 22%;
+    --ring: 34 24% 78%;
+  }
+
   /* Custom Color Themes */
   [data-color-theme='forest'] {
     --primary: 163 86% 16%;
@@ -127,11 +284,23 @@
       radial-gradient(ellipse 55% 40% at 85% 100%, rgba(37, 99, 235, 0.14), transparent 65%);
     background-attachment: fixed;
   }
+  .dark[data-color-theme='apple'] body,
+  .dark[data-color-theme='charcoal'] body,
+  .dark[data-color-theme='obsidian'] body,
+  .dark[data-color-theme='stone'] body {
+    background-image: none;
+  }
+  .dark[data-color-theme='apple'] body {
+    background-image: radial-gradient(ellipse 70% 40% at 50% 0%, rgba(255, 255, 255, 0.035), transparent 70%);
+  }
+  .dark[data-color-theme='stone'] body {
+    background-image: radial-gradient(ellipse 70% 45% at 20% 0%, rgba(214, 211, 209, 0.045), transparent 70%);
+  }
 }
 
 @layer utilities {
   .glass-panel {
-    @apply border border-border/80 bg-card/90 backdrop-blur-xl shadow-sm dark:border-white/[0.09] dark:bg-[#0c172c]/75 dark:shadow-[0_12px_36px_rgba(2,8,23,0.45)];
+    @apply border border-border/80 bg-card/90 backdrop-blur-xl shadow-sm dark:border-white/[0.09] dark:bg-card/80 dark:shadow-[0_12px_36px_rgba(0,0,0,0.4)];
   }
   .cyan-glow {
     box-shadow: 0 0 24px rgba(34, 211, 238, 0.42);

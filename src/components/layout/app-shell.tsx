@@ -134,7 +134,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Desktop Collapsible Glass Sidebar */}
       <aside
         className={cn(
-          'sticky top-0 hidden h-screen flex-col border-r border-border/80 bg-card/90 backdrop-blur-xl transition-all duration-200 lg:flex dark:border-white/[0.08] dark:bg-[#081225]/90',
+          'sticky top-0 hidden h-screen flex-col border-r border-border/80 bg-card/90 backdrop-blur-xl transition-all duration-200 lg:flex dark:border-white/[0.08] dark:bg-card/90',
           collapsed ? 'w-[74px]' : 'w-64'
         )}
       >
@@ -249,7 +249,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Main Content Wrapper */}
       <div className="flex min-w-0 flex-1 flex-col pb-16 lg:pb-0">
         {/* Top Header Bar */}
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-border/70 bg-background/80 px-4 backdrop-blur-xl sm:px-6 dark:border-white/[0.07] dark:bg-[#071021]/75">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-border/70 bg-background/80 px-4 backdrop-blur-xl sm:px-6 dark:border-white/[0.07] dark:bg-background/80">
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <Button
               variant="ghost"
@@ -344,7 +344,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
               transition={{ type: 'spring', damping: 25, stiffness: 250 }}
-              className="fixed inset-y-0 left-0 flex w-72 flex-col bg-card shadow-xl dark:bg-[#081225]"
+              className="fixed inset-y-0 left-0 flex w-72 flex-col bg-card shadow-xl dark:bg-card"
             >
               <div className="flex h-16 items-center justify-between border-b px-4 dark:border-white/[0.08]">
                 <BrandLogo href="/dashboard" size="sm" />
@@ -404,7 +404,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </AnimatePresence>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 flex h-16 items-center justify-around border-t bg-card/95 backdrop-blur-md lg:hidden dark:border-white/[0.08] dark:bg-[#081225]/95">
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex h-16 items-center justify-around border-t bg-card/95 backdrop-blur-md lg:hidden dark:border-white/[0.08] dark:bg-card/95">
         {MOBILE_BOTTOM_TABS.map((tab) => {
           const Icon = tab.icon;
           const active = isRouteActive(tab.href);

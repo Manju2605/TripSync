@@ -274,7 +274,10 @@ export default function SettingsPage() {
                           style={{ backgroundColor: ct.accent }}
                         />
                       </div>
-                      <span className="text-sm font-medium">{ct.name}</span>
+                      <div className="min-w-0">
+                        <span className="block truncate text-sm font-medium">{ct.name}</span>
+                        <span className="block text-[10px] text-muted-foreground">{ct.tag}</span>
+                      </div>
                     </div>
                     {active && <Check className="h-4 w-4 text-primary" />}
                   </button>

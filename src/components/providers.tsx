@@ -4,8 +4,8 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import { ThemeProvider as NextThemesProvider } from 'next-themes';
 import { Toaster } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
-import type { ColorThemeId } from '@/constants';
 import type { Profile } from '@/types/database';
+import { COLOR_THEMES, type ColorThemeId } from '@/constants';
 import type { User } from '@supabase/supabase-js';
 
 interface AuthContextValue {
@@ -44,7 +44,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     try {
       const saved = localStorage.getItem('tripsync_color_theme') as ColorThemeId | null;
-      if (saved) {
+      if (saved && COLOR_THEMES.some((t) => t.id === saved)) {
         setColorThemeState(saved);
         document.documentElement.dataset.colorTheme = saved;
       }

@@ -78,7 +78,7 @@ export function SyncyMessage({
           className={cn(
             'rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed',
             isUser
-              ? 'rounded-br-md bg-gradient-to-br from-sky-600 to-cyan-600 text-white shadow-sm'
+              ? 'rounded-br-md bg-sky-600 bg-gradient-to-br from-sky-600 to-cyan-600 text-white shadow-sm'
               : message.error
                 ? 'rounded-bl-md border border-destructive/40 bg-destructive/10 text-destructive'
                 : 'rounded-bl-md border border-border/70 bg-muted/60 text-foreground dark:border-white/10 dark:bg-white/[0.06]'

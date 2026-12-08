@@ -1,4 +1,5 @@
 import type { Config } from 'tailwindcss';
+import colors from 'tailwindcss/colors';
 
 const config: Config = {
   darkMode: ['class'],
@@ -44,8 +45,14 @@ const config: Config = {
           foreground: 'hsl(var(--card-foreground))',
         },
         navy: '#172554',
-        sky: '#38BDF8',
-        emerald: '#10B981',
+        sky: {
+          ...colors.sky,
+          DEFAULT: '#38BDF8',
+        },
+        emerald: {
+          ...colors.emerald,
+          DEFAULT: '#10B981',
+        },
       },
       borderRadius: {
         lg: 'var(--radius)',

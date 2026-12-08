@@ -118,6 +118,107 @@ export interface WhatIfScenario {
   perPersonEstimated: number;
 }
 
+export type SyncyCommandResult =
+  | {
+      kind: 'trips_list';
+      trips: Array<{
+        id: string;
+        name: string;
+        destination: string;
+        start_date: string;
+        end_date: string;
+        estimated_budget: number;
+        total_spent: number;
+        member_count: number;
+      }>;
+    }
+  | {
+      kind: 'balances';
+      tripName: string;
+      balances: Array<{
+        name: string;
+        paid: number;
+        share: number;
+        net: number;
+      }>;
+      transfers: Array<{
+        from: string;
+        to: string;
+        amount: number;
+      }>;
+    }
+  | {
+      kind: 'budget';
+      tripName: string;
+      budget: number;
+      spent: number;
+      remaining: number;
+      utilizationPct: number;
+    }
+  | {
+      kind: 'spending';
+      tripName: string;
+      total: number;
+      categories: Array<{ category: string; amount: number; pct: number }>;
+    }
+  | {
+      kind: 'itinerary';
+      tripName: string;
+      items: Array<{
+        day_number: number;
+        start_time: string | null;
+        activity: string;
+        location_name: string;
+        estimated_cost: number;
+      }>;
+    }
+  | {
+      kind: 'members';
+      tripName: string;
+      members: Array<{ name: string; role: string; email?: string }>;
+    }
+  | {
+      kind: 'vault';
+      tripName: string;
+      documents: Array<{ title: string; category: string; is_shared: boolean }>;
+    }
+  | {
+      kind: 'places';
+      destination: string;
+      places: Array<{
+        name: string;
+        rating: number | null;
+        address: string;
+      }>;
+    }
+  | {
+      kind: 'weather';
+      location: string;
+      temperatureC: number;
+      windKmh: number;
+      condition: string;
+    }
+  | {
+      kind: 'route';
+      origin: string;
+      destination: string;
+      mapsUrl: string;
+    }
+  | {
+      kind: 'locations';
+      tripName: string;
+      members: Array<{ name: string; is_sharing: boolean; updated_at: string }>;
+    }
+  | {
+      kind: 'help';
+      commands: Array<{
+        name: string;
+        category: string;
+        syntax: string;
+        description: string;
+      }>;
+    };
+
 export interface SyncyChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -127,6 +228,7 @@ export interface SyncyChatMessage {
   proposalStatus?: 'pending' | 'confirmed' | 'cancelled';
   proposalResultMessage?: string;
   simulation?: WhatIfScenario;
+  commandResult?: SyncyCommandResult;
   error?: boolean;
 }
 
@@ -160,4 +262,5 @@ export interface SyncyChatApiResponse {
   notice?: string;
   proposal?: SyncyActionProposal;
   simulation?: WhatIfScenario;
+  commandResult?: SyncyCommandResult;
 }

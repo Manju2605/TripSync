@@ -154,6 +154,7 @@ export function SyncyChatPanel({
         proposal: data.proposal,
         proposalStatus: data.proposal ? 'pending' : undefined,
         simulation: data.simulation,
+        commandResult: data.commandResult,
       };
 
       setMessages((prev) => [...prev, assistantMsg]);

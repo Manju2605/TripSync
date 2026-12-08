@@ -7,6 +7,7 @@ import type { SyncyActionProposal, SyncyChatMessage } from '@/lib/syncy/types';
 import { SyncyAvatar } from '@/components/syncy/SyncyAvatar';
 import { SyncyActionCard } from '@/components/syncy/SyncyActionCard';
 import { SyncySimulatorCard } from '@/components/syncy/SyncySimulatorCard';
+import { SyncyCommandCard } from '@/components/syncy/SyncyCommandCard';
 import { cn } from '@/lib/utils';
 
 interface SyncyMessageProps {
@@ -96,6 +97,8 @@ export function SyncyMessage({
           )}
 
           {message.simulation && <SyncySimulatorCard initialScenario={message.simulation} />}
+
+          {message.commandResult && <SyncyCommandCard result={message.commandResult} />}
         </div>
 
         {timeLabel && (

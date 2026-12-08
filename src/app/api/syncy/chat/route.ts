@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { loadSyncyUserContext } from '@/lib/syncy/context';
 import { generateSyncyResponse } from '@/lib/syncy/ai-provider';
+import { executeSlashCommand } from '@/lib/syncy/commands/executor';
 import { syncyChatRequestSchema } from '@/lib/syncy/validation';
 
 const RATE_WINDOW_MS = 60_000;
@@ -53,8 +54,24 @@ export async function POST(request: Request) {
     }
 
     const ctx = await loadSyncyUserContext(supabase, user.id, user.email);
+
+    let effectiveMessage = parsed.data.message;
+    if (parsed.data.message.trim().startsWith('/')) {
+      const cmdOutcome = await executeSlashCommand({
+        rawInput: parsed.data.message,
+        ctx,
+        supabase,
+      });
+      if (cmdOutcome.handled && cmdOutcome.response) {
+        return NextResponse.json(cmdOutcome.response);
+      }
+      if (cmdOutcome.aiPromptOverride) {
+        effectiveMessage = cmdOutcome.aiPromptOverride;
+      }
+    }
+
     const result = await generateSyncyResponse({
-      message: parsed.data.message,
+      message: effectiveMessage,
       history: parsed.data.history,
       currentRoute: parsed.data.currentRoute,
       ctx,

@@ -14,6 +14,7 @@ import {
   Share2,
   Loader2,
   AlertCircle,
+  LocateFixed,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
@@ -50,6 +51,8 @@ interface DiscoveredPlace {
   open_now: boolean | null;
   photo_reference: string | null;
   types: string[];
+  distance_meters?: number | null;
+  duration_text?: string | null;
 }
 
 export default function ExploreNearbyPage() {
@@ -65,6 +68,8 @@ export default function ExploreNearbyPage() {
 
   const [places, setPlaces] = useState<DiscoveredPlace[]>([]);
   const [center, setCenter] = useState<{ lat: number; lng: number } | null>(null);
+  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const [locating, setLocating] = useState(false);
   const [loadingPlaces, setLoadingPlaces] = useState(false);
   const [apiKeyMissing, setApiKeyMissing] = useState(false);
 
@@ -97,6 +102,33 @@ export default function ExploreNearbyPage() {
 
   const currentTrip = trips.find((t) => t.id === selectedTripId);
 
+  const requestCurrentLocation = useCallback((silent = false) => {
+    if (typeof window === 'undefined' || !('geolocation' in navigator)) {
+      if (!silent) toast.error('Geolocation is not supported by your browser.');
+      return;
+    }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setUserLocation({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+        });
+        setLocating(false);
+        if (!silent) toast.success('Updated to your current location!');
+      },
+      () => {
+        setLocating(false);
+        if (!silent) toast.error('Location permission denied. Showing trip destination distances.');
+      },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
+    );
+  }, []);
+
+  useEffect(() => {
+    requestCurrentLocation(true);
+  }, [requestCurrentLocation]);
+
   const fetchNearbyPlaces = useCallback(
     async (dest: string, type: string, q: string) => {
       if (!dest) return;
@@ -104,6 +136,10 @@ export default function ExploreNearbyPage() {
       setApiKeyMissing(false);
       try {
         const params = new URLSearchParams({ destination: dest, type, query: q });
+        if (userLocation) {
+          params.set('originLat', String(userLocation.lat));
+          params.set('originLng', String(userLocation.lng));
+        }
         const res = await fetch(`/api/places/nearby?${params.toString()}`);
         const data = await res.json();
         if (res.status === 503 && data.code === 'MISSING_API_KEY') {
@@ -121,7 +157,7 @@ export default function ExploreNearbyPage() {
         setLoadingPlaces(false);
       }
     },
-    []
+    [userLocation]
   );
 
   const loadSavedPlaces = useCallback(async () => {
@@ -147,19 +183,29 @@ export default function ExploreNearbyPage() {
     loadSavedPlaces();
   }, [currentTrip, category, fetchNearbyPlaces, loadSavedPlaces]);
 
+  const getPlaceDistanceMeters = useCallback(
+    (place: DiscoveredPlace): number | null => {
+      if (typeof place.distance_meters === 'number') return place.distance_meters;
+      const origin = userLocation || center;
+      if (!origin) return null;
+      return calculateDistanceMeters(origin.lat, origin.lng, place.lat, place.lng);
+    },
+    [userLocation, center]
+  );
+
   const sortedPlaces = useMemo(() => {
     const list = [...places];
     if (sortBy === 'rating') {
       list.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
-    } else if (center) {
+    } else {
       list.sort(
         (a, b) =>
-          calculateDistanceMeters(center.lat, center.lng, a.lat, a.lng) -
-          calculateDistanceMeters(center.lat, center.lng, b.lat, b.lng)
+          (getPlaceDistanceMeters(a) ?? Number.MAX_SAFE_INTEGER) -
+          (getPlaceDistanceMeters(b) ?? Number.MAX_SAFE_INTEGER)
       );
     }
     return list;
-  }, [places, sortBy, center]);
+  }, [places, sortBy, getPlaceDistanceMeters]);
 
   const handleToggleFavorite = async (place: DiscoveredPlace) => {
     if (!user || !selectedTripId) return;
@@ -324,6 +370,21 @@ export default function ExploreNearbyPage() {
                 <option value="rating">Sort by Rating</option>
                 <option value="distance">Sort by Distance</option>
               </select>
+
+              <Button
+                type="button"
+                variant={userLocation ? 'secondary' : 'outline'}
+                onClick={() => requestCurrentLocation(false)}
+                disabled={locating}
+                className="gap-1.5"
+              >
+                {locating ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <LocateFixed className="h-4 w-4" />
+                )}
+                {userLocation ? 'Current Location' : 'Use My Location'}
+              </Button>
             </div>
 
             {/* Category Pills */}
@@ -383,9 +444,8 @@ export default function ExploreNearbyPage() {
               <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
                 {sortedPlaces.map((place) => {
                   const isFav = savedPlaces.some((s) => s.place_id === place.place_id);
-                  const dist = center
-                    ? calculateDistanceMeters(center.lat, center.lng, place.lat, place.lng)
-                    : null;
+                  const dist = getPlaceDistanceMeters(place);
+                  const origin = userLocation || center;
 
                   return (
                     <Card key={place.place_id} className="flex flex-col overflow-hidden">
@@ -431,7 +491,10 @@ export default function ExploreNearbyPage() {
                           </p>
                           <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
                             {dist !== null && (
-                              <Badge variant="outline">{formatDistance(dist)} away</Badge>
+                              <Badge variant="outline">
+                                {formatDistance(dist)} away
+                                {place.duration_text ? ` · ${place.duration_text}` : ''}
+                              </Badge>
                             )}
                             {place.open_now !== null && (
                               <Badge variant={place.open_now ? 'accent' : 'destructive'}>
@@ -459,7 +522,9 @@ export default function ExploreNearbyPage() {
                           </Button>
                           <Button size="icon" variant="outline" asChild title="Navigate">
                             <a
-                              href={`https://www.google.com/maps/dir/?api=1&destination=${place.lat},${place.lng}`}
+                              href={`https://www.google.com/maps/dir/?api=1${
+                                origin ? `&origin=${origin.lat},${origin.lng}` : ''
+                              }&destination=${place.lat},${place.lng}`}
                               target="_blank"
                               rel="noreferrer"
                             >

@@ -83,7 +83,7 @@ function SortableActivityCard({
       ref={setNodeRef}
       style={style}
       className={`flex items-start gap-3 rounded-xl border bg-card p-4 shadow-sm transition-colors ${
-        completed ? 'border-emerald-500/30 bg-emerald-500/5' : ''
+        completed ? 'border-emerald/40 bg-emerald/5' : ''
       }`}
     >
       <button
@@ -102,8 +102,8 @@ function SortableActivityCard({
         aria-pressed={completed}
         className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
           completed
-            ? 'border-emerald-500 bg-emerald-500 text-white'
-            : 'border-muted-foreground/40 bg-background hover:border-primary'
+            ? 'border-emerald bg-emerald text-white'
+            : 'border-muted-foreground/50 bg-background hover:border-primary'
         }`}
       >
         {completed && <Check className="h-3.5 w-3.5 stroke-[2.5]" />}
@@ -127,7 +127,7 @@ function SortableActivityCard({
             {completed && (
               <Badge
                 variant="outline"
-                className="border-emerald-500/40 bg-emerald-500/10 text-[10px] text-emerald-500"
+                className="border-emerald/40 bg-emerald/10 text-[10px] text-emerald"
               >
                 Done
               </Badge>
@@ -626,7 +626,7 @@ export default function ItineraryPage() {
                       activeDay === dayNum
                         ? 'bg-primary text-primary-foreground shadow-sm'
                         : dayDone
-                        ? 'border border-emerald-500/40 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20'
+                        ? 'border border-emerald/40 bg-emerald/10 text-emerald hover:bg-emerald/20'
                         : 'border bg-card text-muted-foreground hover:bg-muted'
                     }`}
                   >

@@ -273,7 +273,7 @@ export default function TripDetailPage() {
           </div>
 
           {/* Module Quick Links */}
-          <div className="grid grid-cols-2 gap-2.5 pt-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
+          <div className="flex flex-wrap gap-2.5 pt-2">
             <Button variant="outline" size="sm" asChild>
               <Link href={`/expenses?tripId=${trip.id}`}>
                 <Wallet className="h-4 w-4 text-emerald" /> Expenses
@@ -311,7 +311,7 @@ export default function TripDetailPage() {
               asChild
             >
               <Link href={`/trips/${trip.id}/multiverse`}>
-                <Globe2 className="h-4 w-4" /> Multiverse 3D
+                <Globe2 className="h-4 w-4" /> Multiverse 3D (Beta version)
               </Link>
             </Button>
           </div>

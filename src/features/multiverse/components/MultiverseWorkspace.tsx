@@ -324,7 +324,10 @@ export function MultiverseWorkspace({ data, activeMembers }: MultiverseWorkspace
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-sm font-bold tracking-wider text-white sm:text-base">
-                TRIPSYNC MULTIVERSE
+                TRIPSYNC MULTIVERSE{' '}
+                <span className="text-xs font-medium tracking-normal text-cyan-300/90">
+                  (Beta version)
+                </span>
               </h1>
               <Badge
                 className={cn(

@@ -104,10 +104,18 @@ export function isQuotaExhaustedHeaders(headers: Headers): boolean {
 
 export function classifyHttpStatus(
   provider: RemoteProviderName,
-  status: number
+  status: number,
+  bodyText?: string
 ): ProviderErrorCategory {
   if (status === 429) return 'rate_limit';
-  if (status === 400 || status === 401 || status === 403 || status === 404 || status === 422) {
+  if (status === 401 || status === 403 || status === 404) {
+    return 'auth_config';
+  }
+  if (status === 400 || status === 422) {
+    const lower = (bodyText || '').toLowerCase();
+    if (lower.includes('tool_use_failed') || lower.includes('failed_generation')) {
+      return 'malformed';
+    }
     return 'auth_config';
   }
   if (status === 408 || status >= 500) {
@@ -172,7 +180,16 @@ export async function fetchWithRetry(opts: {
         };
       }
 
-      const category = classifyHttpStatus(provider, response.status);
+      let errBodyText = '';
+      if (response.status === 400 || response.status === 422) {
+        try {
+          errBodyText = await response.text();
+        } catch {
+          errBodyText = '';
+        }
+      }
+
+      const category = classifyHttpStatus(provider, response.status, errBodyText);
       const retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'));
       const quotaExhausted =
         response.status === 429 &&
@@ -201,7 +218,7 @@ export async function fetchWithRetry(opts: {
         retryAfterMs !== null &&
         retryAfterMs <= 1500;
 
-      const canRetryTransient = category === 'transient';
+      const canRetryTransient = category === 'transient' || category === 'malformed';
 
       if (attempt < maxRetries && (canRetryTransient || canRetryRateLimit)) {
         const waitMs = canRetryRateLimit

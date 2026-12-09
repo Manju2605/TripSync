@@ -31,6 +31,8 @@ import {
   Check,
   CheckCheck,
   CheckCircle2,
+  FileText,
+  Lock,
   Receipt,
   X,
   Loader2,
@@ -38,10 +40,18 @@ import {
 import { toast } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers';
+import { EXPENSE_CATEGORIES } from '@/constants';
 import { sendNotifications } from '@/lib/notifications';
 import { calculateEqualSplits } from '@/lib/settlement';
 import { formatCurrency } from '@/lib/utils';
-import type { ItineraryItem, PlaceSuggestion, Trip, TripMember } from '@/types/database';
+import type {
+  ExpenseCategory,
+  ItineraryItem,
+  PlaceSuggestion,
+  SplitType,
+  Trip,
+  TripMember,
+} from '@/types/database';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -62,12 +72,14 @@ import {
 function SortableActivityCard({
   item,
   completed,
+  locked,
   onToggleComplete,
   onEdit,
   onDelete,
 }: {
   item: ItineraryItem;
   completed: boolean;
+  locked: boolean;
   onToggleComplete: (id: string) => void;
   onEdit: (item: ItineraryItem) => void;
   onDelete: (id: string) => void;
@@ -101,13 +113,20 @@ function SortableActivityCard({
       <button
         type="button"
         onClick={() => onToggleComplete(item.id)}
-        aria-label={completed ? `Mark "${item.activity}" as incomplete` : `Mark "${item.activity}" as completed`}
+        aria-label={
+          locked
+            ? `"${item.activity}" is completed and added to Expenses`
+            : completed
+            ? `Mark "${item.activity}" as incomplete`
+            : `Mark "${item.activity}" as completed`
+        }
         aria-pressed={completed}
+        title={locked ? 'Added to Expenses (locked)' : undefined}
         className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
           completed
             ? 'border-emerald bg-emerald text-white'
             : 'border-muted-foreground/50 bg-background hover:border-primary'
-        }`}
+        } ${locked ? 'cursor-not-allowed opacity-90' : ''}`}
       >
         {completed && <Check className="h-3.5 w-3.5 stroke-[2.5]" />}
       </button>
@@ -133,6 +152,14 @@ function SortableActivityCard({
                 className="border-emerald/40 bg-emerald/10 text-[10px] text-emerald"
               >
                 Done
+              </Badge>
+            )}
+            {locked && (
+              <Badge
+                variant="outline"
+                className="gap-1 border-sky-500/40 bg-sky-500/10 text-[10px] text-sky-600 dark:text-sky-400"
+              >
+                <Lock className="h-2.5 w-2.5" /> Expensed
               </Badge>
             )}
           </div>
@@ -190,7 +217,29 @@ export default function ItineraryPage() {
   const [completedMap, setCompletedMap] = useState<Record<string, boolean>>({});
   const [expensedMap, setExpensedMap] = useState<Record<string, boolean>>({});
   const [expensePromptItems, setExpensePromptItems] = useState<ItineraryItem[]>([]);
+  const [expenseModalOpen, setExpenseModalOpen] = useState(false);
+  const [expTitle, setExpTitle] = useState('');
+  const [expAmount, setExpAmount] = useState('');
+  const [expCategory, setExpCategory] = useState<ExpenseCategory>('Other');
+  const [expPaidBy, setExpPaidBy] = useState('');
+  const [expDate, setExpDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [expSplitType, setExpSplitType] = useState<SplitType>('equal');
+  const [expSelectedMemberIds, setExpSelectedMemberIds] = useState<string[]>([]);
+  const [expCustomSplits, setExpCustomSplits] = useState<Record<string, string>>({});
+  const [expDescription, setExpDescription] = useState('');
+  const [expReceiptFile, setExpReceiptFile] = useState<File | null>(null);
+  const [expReceiptPreviewUrl, setExpReceiptPreviewUrl] = useState<string | null>(null);
   const [addingExpenses, setAddingExpenses] = useState(false);
+
+  useEffect(() => {
+    if (!expReceiptFile) {
+      setExpReceiptPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(expReceiptFile);
+    setExpReceiptPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [expReceiptFile]);
 
   // Add/Edit Modal
   const [modalOpen, setModalOpen] = useState(false);
@@ -246,7 +295,7 @@ export default function ItineraryPage() {
       const [{ data: memData }, { data: itemData }, { data: sugData }] = await Promise.all([
         supabase
           .from('trip_members')
-          .select('*')
+          .select('*, profile:profiles(*)')
           .eq('trip_id', selectedTripId)
           .eq('status', 'active'),
         supabase
@@ -358,8 +407,40 @@ export default function ItineraryPage() {
   );
 
   const handleToggleItemComplete = (id: string) => {
+    if (expensedMap[id] && completedMap[id]) {
+      toast.info('This activity has already been added to Expenses and cannot be unticked.');
+      return;
+    }
     const nextVal = !completedMap[id];
     void persistCompletion({ [id]: nextVal });
+  };
+
+  const openItineraryExpenseForm = (itemsToExpense: ItineraryItem[]) => {
+    if (!user || itemsToExpense.length === 0) return;
+    const totalAmount = itemsToExpense.reduce(
+      (sum, item) => sum + Number(item.estimated_cost || 0),
+      0
+    );
+    const defaultTitle =
+      itemsToExpense.length === 1
+        ? itemsToExpense[0].activity || itemsToExpense[0].location_name
+        : `Day ${activeDay}: ${itemsToExpense.map((i) => i.activity).join(', ')}`;
+    const defaultDesc = itemsToExpense
+      .map((i) => `${i.activity} (${i.location_name}): ${formatCurrency(Number(i.estimated_cost || 0))}`)
+      .join('\n');
+
+    setExpTitle(defaultTitle);
+    setExpAmount(String(totalAmount));
+    setExpCategory('Other');
+    setExpPaidBy(user.id);
+    setExpDate(new Date().toISOString().slice(0, 10));
+    setExpSplitType('equal');
+    setExpSelectedMemberIds(members.length > 0 ? members.map((m) => m.user_id) : [user.id]);
+    setExpCustomSplits({});
+    setExpDescription(defaultDesc);
+    setExpReceiptFile(null);
+    setExpensePromptItems(itemsToExpense);
+    setExpenseModalOpen(true);
   };
 
   const handleCompleteDay = () => {
@@ -390,81 +471,147 @@ export default function ItineraryPage() {
     }
   };
 
-  const handleConfirmAddItineraryExpenses = async () => {
-    if (!user || !selectedTripId || expensePromptItems.length === 0) return;
+  const handleSaveItineraryExpense = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !selectedTripId) return;
+    const numAmount = parseFloat(expAmount);
+    if (!expTitle.trim() || isNaN(numAmount) || numAmount <= 0) {
+      toast.error('Please enter a valid title and positive amount.');
+      return;
+    }
+
+    const activeIds = members.length > 0 ? members.map((m) => m.user_id) : [user.id];
+    const splitsPayload: { user_id: string; amount: number; percentage: number | null }[] = [];
+
+    if (expSplitType === 'equal') {
+      const equalMap = calculateEqualSplits(numAmount, activeIds);
+      for (const uid of activeIds) {
+        splitsPayload.push({ user_id: uid, amount: equalMap[uid] ?? 0, percentage: null });
+      }
+    } else if (expSplitType === 'selected') {
+      if (expSelectedMemberIds.length === 0) {
+        toast.error('Select at least one member to split with.');
+        return;
+      }
+      const equalMap = calculateEqualSplits(numAmount, expSelectedMemberIds);
+      for (const uid of expSelectedMemberIds) {
+        splitsPayload.push({ user_id: uid, amount: equalMap[uid] ?? 0, percentage: null });
+      }
+    } else if (expSplitType === 'percentage') {
+      let pctSum = 0;
+      for (const uid of activeIds) {
+        const pct = parseFloat(expCustomSplits[uid] || '0');
+        pctSum += pct;
+        if (pct > 0) {
+          splitsPayload.push({
+            user_id: uid,
+            amount: Math.round(numAmount * (pct / 100) * 100) / 100,
+            percentage: pct,
+          });
+        }
+      }
+      if (Math.abs(pctSum - 100) > 0.5) {
+        toast.error(`Percentages must sum to 100% (currently ${pctSum.toFixed(1)}%).`);
+        return;
+      }
+    } else if (expSplitType === 'unequal') {
+      let amtSum = 0;
+      for (const uid of activeIds) {
+        const a = parseFloat(expCustomSplits[uid] || '0');
+        amtSum += a;
+        if (a > 0) {
+          splitsPayload.push({ user_id: uid, amount: a, percentage: null });
+        }
+      }
+      if (Math.abs(amtSum - numAmount) > 0.5) {
+        toast.error(
+          `Split amounts (${formatCurrency(amtSum)}) must match total (${formatCurrency(numAmount)}).`
+        );
+        return;
+      }
+    }
+
     setAddingExpenses(true);
     try {
       const supabase = createClient();
-      const activeMemberIds =
-        members.length > 0 ? members.map((m) => m.user_id) : [user.id];
-      const todayIso = new Date().toISOString().slice(0, 10);
-      const nextExpensed = { ...expensedMap };
-      let addedCount = 0;
-      let totalAddedAmount = 0;
+      let receiptUrl: string | null = null;
 
-      for (const item of expensePromptItems) {
-        const amount = Number(item.estimated_cost || 0);
-        if (amount <= 0) continue;
-
-        const { data: inserted, error } = await supabase
-          .from('expenses')
-          .insert({
-            trip_id: selectedTripId,
-            title: item.activity || item.location_name,
-            amount,
-            category: 'Activities',
-            paid_by: user.id,
-            expense_date: todayIso,
-            description: `From Day ${activeDay} itinerary (${item.location_name})`,
-            split_type: 'equal',
-            created_by: user.id,
-          })
-          .select('id')
-          .single();
-
-        if (error || !inserted) continue;
-
-        const equalMap = calculateEqualSplits(amount, activeMemberIds);
-        const splitsPayload = activeMemberIds.map((uid) => ({
-          expense_id: inserted.id,
-          user_id: uid,
-          amount: equalMap[uid] ?? 0,
-          percentage: null,
-        }));
-        if (splitsPayload.length > 0) {
-          await supabase.from('expense_splits').insert(splitsPayload);
+      if (expReceiptFile) {
+        const path = `${selectedTripId}/${Date.now()}-${expReceiptFile.name}`;
+        const { error: upErr } = await supabase.storage
+          .from('receipts')
+          .upload(path, expReceiptFile, { upsert: true });
+        if (upErr) {
+          toast.error(`Bill upload failed: ${upErr.message}`);
+        } else {
+          receiptUrl = path;
         }
-
-        nextExpensed[item.id] = true;
-        addedCount += 1;
-        totalAddedAmount += amount;
       }
 
-      if (addedCount > 0) {
-        setExpensedMap(nextExpensed);
-        try {
-          window.localStorage.setItem(
-            `tripsync:itinerary-expensed:${selectedTripId}`,
-            JSON.stringify(nextExpensed)
-          );
-        } catch {
-          // Ignore storage quota errors
-        }
-        await sendNotifications({
-          userIds: activeMemberIds.filter((id) => id !== user.id),
-          tripId: selectedTripId,
-          type: 'expense_added',
-          title: 'Itinerary Expenses Added',
-          message: `${profile?.full_name || 'A member'} added ${addedCount} Day ${activeDay} itinerary item(s) (${formatCurrency(totalAddedAmount)}) to Expenses.`,
-          link: `/expenses?tripId=${selectedTripId}`,
-        });
-        toast.success(
-          `Added ${addedCount} item${addedCount > 1 ? 's' : ''} (${formatCurrency(totalAddedAmount)}) to Expenses!`
+      const { data: inserted, error } = await supabase
+        .from('expenses')
+        .insert({
+          trip_id: selectedTripId,
+          title: expTitle.trim(),
+          amount: numAmount,
+          category: expCategory,
+          paid_by: expPaidBy || user.id,
+          expense_date: expDate,
+          description: expDescription.trim() || null,
+          split_type: expSplitType,
+          receipt_url: receiptUrl,
+          created_by: user.id,
+        })
+        .select('id')
+        .single();
+
+      if (error || !inserted) {
+        toast.error(error?.message || 'Could not add itinerary costs to Expenses.');
+        return;
+      }
+
+      if (splitsPayload.length > 0) {
+        await supabase.from('expense_splits').insert(
+          splitsPayload.map((s) => ({
+            expense_id: inserted.id,
+            ...s,
+          }))
         );
-      } else {
-        toast.error('Could not add itinerary costs to Expenses.');
       }
+
+      // Lock completed + expensed items so they cannot be unticked
+      const nextCompleted = { ...completedMap };
+      const nextExpensed = { ...expensedMap };
+      for (const item of expensePromptItems) {
+        nextCompleted[item.id] = true;
+        nextExpensed[item.id] = true;
+      }
+      void persistCompletion(nextCompleted);
+      setExpensedMap(nextExpensed);
+      try {
+        window.localStorage.setItem(
+          `tripsync:itinerary-expensed:${selectedTripId}`,
+          JSON.stringify(nextExpensed)
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+
+      await sendNotifications({
+        userIds: activeIds.filter((id) => id !== user.id),
+        tripId: selectedTripId,
+        type: 'expense_added',
+        title: 'New Expense Added',
+        message: `${profile?.full_name || 'A member'} added "${expTitle.trim()}" (${formatCurrency(
+          numAmount
+        )}).`,
+        link: `/expenses?tripId=${selectedTripId}`,
+      });
+
+      toast.success(`Added "${expTitle.trim()}" (${formatCurrency(numAmount)}) to Expenses!`);
+      setExpenseModalOpen(false);
       setExpensePromptItems([]);
+      setExpReceiptFile(null);
     } finally {
       setAddingExpenses(false);
     }
@@ -873,6 +1020,7 @@ export default function ItineraryPage() {
                       key={item.id}
                       item={item}
                       completed={Boolean(completedMap[item.id])}
+                      locked={Boolean(expensedMap[item.id] && completedMap[item.id])}
                       onToggleComplete={handleToggleItemComplete}
                       onEdit={openEditModal}
                       onDelete={handleDelete}
@@ -988,7 +1136,7 @@ export default function ItineraryPage() {
 
       {/* Add Day Itinerary Costs to Expenses Prompt */}
       <Dialog
-        open={expensePromptItems.length > 0}
+        open={expensePromptItems.length > 0 && !expenseModalOpen}
         onOpenChange={(o) => !o && !addingExpenses && setExpensePromptItems([])}
       >
         <DialogContent className="max-w-md">
@@ -1017,8 +1165,7 @@ export default function ItineraryPage() {
             </div>
             <div className="flex items-center justify-between rounded-xl border bg-card px-3.5 py-2.5 text-sm">
               <span className="text-muted-foreground">
-                Total (split equally among {Math.max(1, members.length)} member
-                {members.length === 1 ? '' : 's'})
+                Total ({expensePromptItems.length} item{expensePromptItems.length === 1 ? '' : 's'})
               </span>
               <span className="font-bold text-emerald">
                 {formatCurrency(
@@ -1035,21 +1182,239 @@ export default function ItineraryPage() {
                   type="button"
                   variant="outline"
                   onClick={() => setExpensePromptItems([])}
-                  disabled={addingExpenses}
                 >
                   Skip
                 </Button>
                 <Button
                   type="button"
-                  onClick={handleConfirmAddItineraryExpenses}
-                  disabled={addingExpenses}
+                  onClick={() => openItineraryExpenseForm(expensePromptItems)}
                 >
-                  {addingExpenses && <Loader2 className="h-4 w-4 animate-spin" />}
                   Add to Expenses
                 </Button>
               </div>
             </div>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Full Add Expense Modal (matching /expenses) */}
+      <Dialog
+        open={expenseModalOpen}
+        onOpenChange={(o) => {
+          if (!o && !addingExpenses) {
+            setExpenseModalOpen(false);
+            setExpensePromptItems([]);
+          }
+        }}
+      >
+        <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Add Expense</DialogTitle>
+            <DialogDescription>
+              Split costs accurately across trip members.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSaveItineraryExpense} className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label>Title</Label>
+                <Input
+                  placeholder="Hotel stay / Dinner"
+                  value={expTitle}
+                  onChange={(e) => setExpTitle(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Amount (₹)</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  placeholder="1500"
+                  value={expAmount}
+                  onChange={(e) => setExpAmount(e.target.value)}
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="space-y-1.5">
+                <Label>Category</Label>
+                <select
+                  value={expCategory}
+                  onChange={(e) => setExpCategory(e.target.value as ExpenseCategory)}
+                  className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"
+                >
+                  {EXPENSE_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Paid By</Label>
+                <select
+                  value={expPaidBy}
+                  onChange={(e) => setExpPaidBy(e.target.value)}
+                  className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"
+                >
+                  {members.map((m) => (
+                    <option key={m.user_id} value={m.user_id}>
+                      {m.profile?.full_name || 'Member'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Date</Label>
+                <Input
+                  type="date"
+                  value={expDate}
+                  onChange={(e) => setExpDate(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Split Method</Label>
+              <select
+                value={expSplitType}
+                onChange={(e) => setExpSplitType(e.target.value as SplitType)}
+                className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"
+              >
+                <option value="equal">Equally among all members</option>
+                <option value="selected">Selected members only</option>
+                <option value="percentage">By exact percentage (%)</option>
+                <option value="unequal">By exact amount (₹)</option>
+              </select>
+            </div>
+
+            {expSplitType === 'selected' && (
+              <div className="space-y-2 rounded-xl border p-3">
+                <Label className="text-xs">Select members involved</Label>
+                <div className="flex flex-wrap gap-2">
+                  {members.map((m) => {
+                    const checked = expSelectedMemberIds.includes(m.user_id);
+                    return (
+                      <button
+                        key={m.user_id}
+                        type="button"
+                        onClick={() =>
+                          setExpSelectedMemberIds((prev) =>
+                            checked
+                              ? prev.filter((id) => id !== m.user_id)
+                              : [...prev, m.user_id]
+                          )
+                        }
+                        className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                          checked
+                            ? 'bg-primary text-primary-foreground'
+                            : 'bg-muted text-muted-foreground'
+                        }`}
+                      >
+                        {m.profile?.full_name || 'Member'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {(expSplitType === 'percentage' || expSplitType === 'unequal') && (
+              <div className="space-y-2 rounded-xl border p-3">
+                <Label className="text-xs">
+                  {expSplitType === 'percentage'
+                    ? 'Enter percentage per member (sum = 100%)'
+                    : 'Enter exact amount per member'}
+                </Label>
+                {members.map((m) => (
+                  <div key={m.user_id} className="flex items-center justify-between gap-3 text-sm">
+                    <span>{m.profile?.full_name || 'Member'}</span>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      className="h-8 w-28"
+                      placeholder={expSplitType === 'percentage' ? '25' : '500'}
+                      value={expCustomSplits[m.user_id] || ''}
+                      onChange={(e) =>
+                        setExpCustomSplits((prev) => ({
+                          ...prev,
+                          [m.user_id]: e.target.value,
+                        }))
+                      }
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <Label>Description (optional)</Label>
+              <Textarea
+                placeholder="Notes about this expense..."
+                value={expDescription}
+                onChange={(e) => setExpDescription(e.target.value)}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label>Receipt / Bill Attachment (optional)</Label>
+              <Input
+                type="file"
+                accept="image/*,application/pdf"
+                onChange={(e) => setExpReceiptFile(e.target.files?.[0] ?? null)}
+              />
+              {expReceiptFile && expReceiptPreviewUrl && (
+                <div className="relative overflow-hidden rounded-xl border bg-muted/30 p-2.5">
+                  <div className="mb-2 flex items-center justify-between text-xs">
+                    <span className="truncate font-medium">{expReceiptFile.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => setExpReceiptFile(null)}
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <X className="h-3.5 w-3.5" /> Remove
+                    </button>
+                  </div>
+                  {expReceiptFile.type === 'application/pdf' ? (
+                    <div className="flex items-center gap-2 rounded-lg border bg-background p-3 text-xs text-muted-foreground">
+                      <FileText className="h-5 w-5 shrink-0 text-sky-500" />
+                      <span>
+                        PDF bill ready to upload ({Math.max(1, Math.round(expReceiptFile.size / 1024))} KB)
+                      </span>
+                    </div>
+                  ) : (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={expReceiptPreviewUrl}
+                      alt="Bill preview"
+                      className="max-h-48 w-full rounded-lg bg-background object-contain"
+                    />
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setExpenseModalOpen(false);
+                  setExpensePromptItems([]);
+                }}
+                disabled={addingExpenses}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={addingExpenses}>
+                {addingExpenses && <Loader2 className="h-4 w-4 animate-spin" />}
+                Save Expense
+              </Button>
+            </div>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

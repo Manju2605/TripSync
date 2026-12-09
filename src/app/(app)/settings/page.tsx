@@ -138,7 +138,9 @@ export default function SettingsPage() {
         const res = await PushNotifications.requestPermissions();
         setNotifPerm(res.receive);
         if (res.receive === 'granted') {
-          await PushNotifications.register().catch(() => {});
+          if (process.env.NEXT_PUBLIC_ENABLE_NATIVE_PUSH === 'true') {
+            await PushNotifications.register().catch(() => {});
+          }
           void triggerHaptic('success');
           toast.success('Notifications enabled!');
         } else {

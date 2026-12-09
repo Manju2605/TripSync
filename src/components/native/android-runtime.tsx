@@ -102,29 +102,31 @@ export function AndroidRuntime() {
       });
       handles.push(stateHandle);
 
-      // 4. Push Notifications (if FCM google-services.json is configured)
-      try {
-        const perm = await PushNotifications.checkPermissions();
-        if (perm.receive === 'prompt') {
-          await PushNotifications.requestPermissions();
-        }
-        if (perm.receive === 'granted') {
-          await PushNotifications.register();
-        }
-        const actionHandle = await PushNotifications.addListener(
-          'pushNotificationActionPerformed',
-          (event) => {
-            const link = event.notification?.data?.link;
-            if (typeof link === 'string' && link.startsWith('/')) {
-              router.push(link);
-            } else {
-              router.push('/notifications');
-            }
+      // 4. Push Notifications (only register FCM when NEXT_PUBLIC_ENABLE_NATIVE_PUSH=true & google-services.json is bundled)
+      if (process.env.NEXT_PUBLIC_ENABLE_NATIVE_PUSH === 'true') {
+        try {
+          const perm = await PushNotifications.checkPermissions();
+          if (perm.receive === 'prompt') {
+            await PushNotifications.requestPermissions();
           }
-        );
-        handles.push(actionHandle);
-      } catch {
-        // FCM not configured yet (google-services.json absent)
+          if (perm.receive === 'granted') {
+            await PushNotifications.register();
+          }
+          const actionHandle = await PushNotifications.addListener(
+            'pushNotificationActionPerformed',
+            (event) => {
+              const link = event.notification?.data?.link;
+              if (typeof link === 'string' && link.startsWith('/')) {
+                router.push(link);
+              } else {
+                router.push('/notifications');
+              }
+            }
+          );
+          handles.push(actionHandle);
+        } catch {
+          // Ignore push setup errors
+        }
       }
     };
 

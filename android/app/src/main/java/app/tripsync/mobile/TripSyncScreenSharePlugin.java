@@ -73,7 +73,7 @@ public class TripSyncScreenSharePlugin extends Plugin {
     }
 
     @ActivityCallback
-    private void handleScreenCaptureResult(PluginCall call, ActivityResult result) {
+    public void handleScreenCaptureResult(PluginCall call, ActivityResult result) {
         if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
             JSObject ret = new JSObject();
             ret.put("started", false);

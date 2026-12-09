@@ -132,46 +132,44 @@ export function AndroidRuntime() {
 
     void setup();
 
-    // Hide or reposition Netlify injected floating "Powered by Netlify" badge (supports Shadow DOM)
-    const handleNetlifyBadge = () => {
+    // Lightweight check ONLY on direct children of document.body (zero scroll/render lag)
+    const adjustNetlifyBadge = (el: Element) => {
       try {
-        const allNodes = document.querySelectorAll('*');
-        allNodes.forEach((el) => {
-          const tag = el.tagName.toLowerCase();
-          const id = (el.id || '').toLowerCase();
-          const cls = typeof el.className === 'string' ? el.className.toLowerCase() : '';
-          const href = el.getAttribute('href') || '';
-          const src = el.getAttribute('src') || '';
-          const shadowText = el.shadowRoot?.textContent || '';
-          const lightText = el.textContent || '';
-
-          const isNetlifyNode =
-            tag.includes('netlify') ||
-            id.includes('netlify') ||
-            cls.includes('netlify') ||
-            href.includes('netlify.com') ||
-            src.includes('netlify') ||
-            shadowText.includes('Powered by Netlify') ||
-            (lightText.trim() === 'Powered by Netlify' &&
-              getComputedStyle(el).position === 'fixed');
-
-          if (isNetlifyNode) {
-            const htmlEl = el as HTMLElement;
-            htmlEl.style.setProperty('display', 'none', 'important');
-            htmlEl.style.setProperty('visibility', 'hidden', 'important');
-            htmlEl.style.setProperty('pointer-events', 'none', 'important');
-            htmlEl.style.setProperty('top', '72px', 'important');
-            htmlEl.style.setProperty('bottom', 'auto', 'important');
-          }
-        });
+        const tag = el.tagName.toLowerCase();
+        const id = (el.id || '').toLowerCase();
+        const href = el.getAttribute('href') || '';
+        const src = el.getAttribute('src') || '';
+        const shadowText = el.shadowRoot?.textContent || '';
+        const isNetlify =
+          tag.includes('netlify') ||
+          id.includes('netlify') ||
+          href.includes('netlify.com') ||
+          src.includes('netlify') ||
+          shadowText.includes('Powered by Netlify');
+        if (isNetlify) {
+          const htmlEl = el as HTMLElement;
+          htmlEl.style.setProperty('bottom', '2px', 'important');
+          htmlEl.style.setProperty('right', '6px', 'important');
+          htmlEl.style.setProperty('transform', 'scale(0.75)', 'important');
+          htmlEl.style.setProperty('transform-origin', 'bottom right', 'important');
+        }
       } catch {
-        // Ignore DOM scan errors
+        // Ignore
       }
     };
-    handleNetlifyBadge();
-    const timer = window.setTimeout(handleNetlifyBadge, 1200);
-    const observer = new MutationObserver(handleNetlifyBadge);
-    observer.observe(document.documentElement, { childList: true, subtree: true });
+
+    const scanBodyChildren = () => {
+      Array.from(document.body.children).forEach(adjustNetlifyBadge);
+    };
+    const timer = window.setTimeout(scanBodyChildren, 1200);
+    const observer = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        m.addedNodes.forEach((node) => {
+          if (node.nodeType === 1) adjustNetlifyBadge(node as Element);
+        });
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: false });
 
     return () => {
       window.clearTimeout(timer);

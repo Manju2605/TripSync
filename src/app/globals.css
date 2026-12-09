@@ -376,13 +376,10 @@
   }
 }
 
-/* Android / touch UX polish */
-html,
-body {
-  overscroll-behavior-y: contain;
-  overflow-x: hidden;
-  max-width: 100%;
+/* Android / touch UX polish (avoid overflow-x:hidden on html/body so native momentum scroll stays 60fps) */
+html {
   -webkit-tap-highlight-color: transparent;
+  scroll-behavior: smooth;
 }
 
 /* Hide Netlify injected drawer / badge so it never overlaps mobile navigation */

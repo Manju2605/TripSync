@@ -248,7 +248,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main Content Wrapper */}
-      <div className="flex min-w-0 flex-1 flex-col pb-16 lg:pb-0">
+      <div className="flex min-w-0 flex-1 flex-col pb-28 lg:pb-0">
         {/* Top Header Bar */}
         <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-1.5 border-b border-border/70 bg-background/80 px-3 backdrop-blur-xl sm:gap-4 sm:px-6 dark:border-white/[0.07] dark:bg-background/80">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-3">
@@ -404,8 +404,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
       </AnimatePresence>
 
-      {/* Mobile Bottom Navigation */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 flex min-h-16 items-center justify-around border-t bg-card/95 pb-safe backdrop-blur-md lg:hidden dark:border-white/[0.08] dark:bg-card/95">
+      {/* Mobile Bottom Navigation (padded at bottom so Powered by Netlify never overlaps icons) */}
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t bg-card/95 pt-1.5 pb-[max(2.5rem,env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden dark:border-white/[0.08] dark:bg-card/95">
         {MOBILE_BOTTOM_TABS.map((tab) => {
           const Icon = tab.icon;
           const active = isRouteActive(tab.href);

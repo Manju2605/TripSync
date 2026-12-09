@@ -3,6 +3,11 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { toast } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
+import { isCapacitorAndroid } from '@/lib/native/platform';
+import {
+  startNativeAndroidScreenShare,
+  type NativeScreenShareSession,
+} from '@/lib/native/screen-share';
 
 const ICE_SERVERS: RTCConfiguration = {
   iceServers: [
@@ -35,6 +40,7 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
   const viewerPeerRef = useRef<RTCPeerConnection | null>(null);
   const pendingViewerIceRef = useRef<RTCIceCandidateInit[]>([]);
   const pendingPresenterIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
+  const nativeSessionRef = useRef<NativeScreenShareSession | null>(null);
 
   const cleanupViewerPeer = useCallback(() => {
     try {
@@ -49,6 +55,11 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
 
   const stopScreenShare = useCallback(
     (notify = true) => {
+      if (nativeSessionRef.current) {
+        const session = nativeSessionRef.current;
+        nativeSessionRef.current = null;
+        void session.stop();
+      }
       if (localStreamRef.current) {
         localStreamRef.current.getTracks().forEach((t) => t.stop());
         localStreamRef.current = null;
@@ -134,16 +145,31 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
 
   const startScreenShare = useCallback(async () => {
     if (!roomId || !userId) return;
-    if (!navigator.mediaDevices?.getDisplayMedia) {
+    const isAndroidApp = isCapacitorAndroid();
+    if (!isAndroidApp && !navigator.mediaDevices?.getDisplayMedia) {
       toast.error('Screen sharing is not supported on this browser.');
       return;
     }
 
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: 30 } },
-        audio: true,
-      });
+      let stream: MediaStream;
+      if (isAndroidApp) {
+        const nativeSession = await startNativeAndroidScreenShare(() => {
+          stopScreenShare(true);
+          toast.info('Screen sharing stopped.');
+        });
+        if (!nativeSession) {
+          toast.error('Could not start Android screen sharing.');
+          return;
+        }
+        nativeSessionRef.current = nativeSession;
+        stream = nativeSession.stream;
+      } else {
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: { ideal: 30 } },
+          audio: true,
+        });
+      }
 
       cleanupViewerPeer();
 

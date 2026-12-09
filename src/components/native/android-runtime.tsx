@@ -130,7 +130,33 @@ export function AndroidRuntime() {
 
     void setup();
 
+    // Remove Netlify injected floating "Powered by Netlify" badge inside Android WebView
+    const hideNetlifyBadge = () => {
+      try {
+        const candidates = document.querySelectorAll('a, div, iframe, aside, footer');
+        candidates.forEach((el) => {
+          const text = el.textContent?.trim() || '';
+          const href = el.getAttribute('href') || '';
+          const src = el.getAttribute('src') || '';
+          if (
+            (text === 'Powered by Netlify' ||
+              href.includes('netlify.com') ||
+              src.includes('netlify')) &&
+            getComputedStyle(el).position === 'fixed'
+          ) {
+            (el as HTMLElement).style.setProperty('display', 'none', 'important');
+          }
+        });
+      } catch {
+        // Ignore DOM scan errors
+      }
+    };
+    hideNetlifyBadge();
+    const observer = new MutationObserver(hideNetlifyBadge);
+    observer.observe(document.body, { childList: true, subtree: true });
+
     return () => {
+      observer.disconnect();
       for (const h of handles) {
         void h.remove().catch(() => {});
       }

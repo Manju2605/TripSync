@@ -383,6 +383,17 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Hide Netlify injected drawer / badge so it never overlaps mobile navigation */
+iframe[src*='netlify'],
+a[href*='netlify.com'][style*='position: fixed'],
+div[data-netlify-deploy-id],
+#netlify-badge,
+.netlify-badge {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
 /* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

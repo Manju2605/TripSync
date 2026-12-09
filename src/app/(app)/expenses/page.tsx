@@ -19,6 +19,7 @@ import {
   Eye,
   ExternalLink,
   X,
+  Camera,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -45,6 +46,9 @@ import {
 } from '@/lib/settlement';
 import { sendNotifications } from '@/lib/notifications';
 import { formatCurrency, getInitials } from '@/lib/utils';
+import { captureOrPickImage } from '@/lib/native/camera';
+import { isNativeApp } from '@/lib/native/platform';
+import { triggerHaptic } from '@/lib/native/haptics';
 import type {
   Expense,
   ExpenseCategory,
@@ -1159,11 +1163,30 @@ export default function ExpensesPage() {
 
             <div className="space-y-2">
               <Label>Receipt / Bill Attachment (optional)</Label>
-              <Input
-                type="file"
-                accept="image/*,application/pdf"
-                onChange={(e) => setReceiptFile(e.target.files?.[0] ?? null)}
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  type="file"
+                  accept="image/*,application/pdf"
+                  className="flex-1 min-w-[200px]"
+                  onChange={(e) => setReceiptFile(e.target.files?.[0] ?? null)}
+                />
+                {isNativeApp() && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={async () => {
+                      const captured = await captureOrPickImage('receipt');
+                      if (captured) {
+                        setReceiptFile(captured);
+                        void triggerHaptic('light');
+                      }
+                    }}
+                  >
+                    <Camera className="h-4 w-4" /> Camera
+                  </Button>
+                )}
+              </div>
               {receiptFile && receiptPreviewUrl && (
                 <div className="relative overflow-hidden rounded-xl border bg-muted/30 p-2.5">
                   <div className="mb-2 flex items-center justify-between text-xs">

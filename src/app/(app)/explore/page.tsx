@@ -22,6 +22,7 @@ import { useAuth } from '@/components/providers';
 import { PLACE_DISCOVERY_CATEGORIES } from '@/constants';
 import { sendNotifications } from '@/lib/notifications';
 import { calculateDistanceMeters, formatDistance } from '@/lib/utils';
+import { getNativeCurrentPosition } from '@/lib/native/location';
 import type { PlaceSuggestion, Trip } from '@/types/database';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -102,27 +103,17 @@ export default function ExploreNearbyPage() {
 
   const currentTrip = trips.find((t) => t.id === selectedTripId);
 
-  const requestCurrentLocation = useCallback((silent = false) => {
-    if (typeof window === 'undefined' || !('geolocation' in navigator)) {
-      if (!silent) toast.error('Geolocation is not supported by your browser.');
-      return;
-    }
+  const requestCurrentLocation = useCallback(async (silent = false) => {
     setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setUserLocation({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-        });
-        setLocating(false);
-        if (!silent) toast.success('Updated to your current location!');
-      },
-      () => {
-        setLocating(false);
-        if (!silent) toast.error('Location permission denied. Showing trip destination distances.');
-      },
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
-    );
+    try {
+      const coords = await getNativeCurrentPosition();
+      setUserLocation({ lat: coords.lat, lng: coords.lng });
+      if (!silent) toast.success('Updated to your current location!');
+    } catch {
+      if (!silent) toast.error('Location permission denied. Showing trip destination distances.');
+    } finally {
+      setLocating(false);
+    }
   }, []);
 
   useEffect(() => {

@@ -7,6 +7,7 @@ import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import type { Profile } from '@/types/database';
 import { COLOR_THEMES, type ColorThemeId } from '@/constants';
 import type { User } from '@supabase/supabase-js';
+import { AndroidRuntime } from '@/components/native/android-runtime';
 
 interface AuthContextValue {
   user: User | null;
@@ -132,6 +133,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         }}
       >
         {children}
+        <AndroidRuntime />
         <Toaster richColors position="top-right" closeButton />
       </AuthContext.Provider>
     </NextThemesProvider>

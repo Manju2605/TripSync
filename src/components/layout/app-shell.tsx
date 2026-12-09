@@ -48,6 +48,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { cn, getInitials } from '@/lib/utils';
+import { triggerHaptic } from '@/lib/native/haptics';
 
 const iconMap = {
   LayoutDashboard,
@@ -404,7 +405,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </AnimatePresence>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 flex h-16 items-center justify-around border-t bg-card/95 backdrop-blur-md lg:hidden dark:border-white/[0.08] dark:bg-card/95">
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex min-h-16 items-center justify-around border-t bg-card/95 pb-safe backdrop-blur-md lg:hidden dark:border-white/[0.08] dark:bg-card/95">
         {MOBILE_BOTTOM_TABS.map((tab) => {
           const Icon = tab.icon;
           const active = isRouteActive(tab.href);
@@ -412,8 +413,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Link
               key={tab.href}
               href={tab.href}
+              onClick={() => void triggerHaptic('light')}
               className={cn(
-                'flex flex-col items-center justify-center gap-1 px-2 py-1 text-[11px] font-medium',
+                'flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 px-2 py-1 text-[11px] font-medium active:scale-95 transition-transform',
                 active ? 'text-primary dark:text-sky' : 'text-muted-foreground'
               )}
             >

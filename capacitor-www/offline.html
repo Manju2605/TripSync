@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <title>TripSync — Offline</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: #09111e;
+        color: #f8fafc;
+        font-family: system-ui, -apple-system, sans-serif;
+        box-sizing: border-box;
+      }
+      .card {
+        max-width: 360px;
+        width: 100%;
+        background: #111c30;
+        border: 1px solid rgba(148, 163, 184, 0.2);
+        border-radius: 20px;
+        padding: 28px 24px;
+        text-align: center;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+      }
+      .badge {
+        width: 56px;
+        height: 56px;
+        margin: 0 auto 16px;
+        border-radius: 16px;
+        background: linear-gradient(135deg, #0284c7, #10b981);
+        display: grid;
+        place-items: center;
+        font-size: 24px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 20px;
+      }
+      p {
+        margin: 0 0 20px;
+        font-size: 14px;
+        line-height: 1.5;
+        color: #94a3b8;
+      }
+      button {
+        width: 100%;
+        border: 0;
+        border-radius: 12px;
+        padding: 12px 16px;
+        font-size: 15px;
+        font-weight: 600;
+        background: #38bdf8;
+        color: #09111e;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="badge">✈️</div>
+      <h1>You’re Offline</h1>
+      <p>
+        TripSync needs an internet connection to sync your trips, live expenses, and group updates.
+        Reconnect to Wi-Fi or mobile data and tap retry.
+      </p>
+      <button onclick="window.location.href='https://tripsync-479.netlify.app/dashboard'">
+        Retry Connection
+      </button>
+    </div>
+  </body>
+</html>

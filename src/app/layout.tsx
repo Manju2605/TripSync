@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Inter, Caveat } from 'next/font/google';
 import './globals.css';
 import { Providers } from '@/components/providers';
@@ -14,6 +14,17 @@ const caveat = Caveat({
   variable: '--font-script',
   display: 'swap',
 });
+
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  maximumScale: 5,
+  viewportFit: 'cover',
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#ffffff' },
+    { media: '(prefers-color-scheme: dark)', color: '#09111e' },
+  ],
+};
 
 export const metadata: Metadata = {
   title: 'TripSync — Your Trips. Your Expenses. Your Memories. All in Sync.',

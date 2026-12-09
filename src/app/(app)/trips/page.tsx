@@ -25,6 +25,7 @@ import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers';
 import { createTripSchema } from '@/lib/validations';
 import { formatCurrency, generateJoinCode } from '@/lib/utils';
+import { nativeCopy } from '@/lib/native/share';
 import type { TripWithMembers } from '@/types/database';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -190,10 +191,10 @@ export default function TripsPage() {
     }
   };
 
-  const copyCode = (e: React.MouseEvent, code: string) => {
+  const copyCode = async (e: React.MouseEvent, code: string) => {
     e.preventDefault();
-    navigator.clipboard.writeText(code);
-    toast.success(`Copied code ${code}`);
+    const ok = await nativeCopy(code);
+    if (ok) toast.success(`Copied code ${code}`);
   };
 
   const filteredTrips = trips.filter(

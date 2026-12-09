@@ -16,6 +16,9 @@ import {
   Receipt,
   Loader2,
   Calculator,
+  Eye,
+  ExternalLink,
+  X,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -102,7 +105,42 @@ export default function ExpensesPage() {
   const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
   const [customSplits, setCustomSplits] = useState<Record<string, string>>({});
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
+  const [viewReceiptExp, setViewReceiptExp] = useState<Expense | null>(null);
+  const [viewReceiptSignedUrl, setViewReceiptSignedUrl] = useState<string | null>(null);
+  const [loadingReceiptUrl, setLoadingReceiptUrl] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!receiptFile) {
+      setReceiptPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(receiptFile);
+    setReceiptPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [receiptFile]);
+
+  const openReceiptPreview = async (exp: Expense) => {
+    if (!exp.receipt_url) return;
+    setViewReceiptExp(exp);
+    setViewReceiptSignedUrl(null);
+    setLoadingReceiptUrl(true);
+    try {
+      const supabase = createClient();
+      const { data, error } = await supabase.storage
+        .from('receipts')
+        .createSignedUrl(exp.receipt_url, 300);
+      if (!error && data?.signedUrl) {
+        setViewReceiptSignedUrl(data.signedUrl);
+      } else {
+        const { data: pub } = supabase.storage.from('receipts').getPublicUrl(exp.receipt_url);
+        setViewReceiptSignedUrl(pub?.publicUrl || null);
+      }
+    } finally {
+      setLoadingReceiptUrl(false);
+    }
+  };
 
   // Delete & Settle Modals
   const [deleteTarget, setDeleteTarget] = useState<Expense | null>(null);
@@ -338,7 +376,9 @@ export default function ExpensesPage() {
         const { error: upErr } = await supabase.storage
           .from('receipts')
           .upload(path, receiptFile, { upsert: true });
-        if (!upErr) {
+        if (upErr) {
+          toast.error(`Bill upload failed: ${upErr.message}`);
+        } else {
           receiptUrl = path;
         }
       }
@@ -722,9 +762,18 @@ export default function ExpensesPage() {
                           <tr key={exp.id} className="hover:bg-muted/30">
                             <td className="p-4">
                               <p className="font-semibold">{exp.title}</p>
-                              <p className="text-xs text-muted-foreground capitalize">
-                                Split: {exp.split_type}
-                              </p>
+                              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground capitalize">
+                                <span>Split: {exp.split_type}</span>
+                                {exp.receipt_url && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openReceiptPreview(exp)}
+                                    className="inline-flex items-center gap-1 rounded-full bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-600 hover:bg-sky-500/20 dark:text-sky-400"
+                                  >
+                                    <Receipt className="h-3 w-3" /> Bill attached
+                                  </button>
+                                )}
+                              </div>
                             </td>
                             <td className="p-4">
                               <Badge variant="outline">{exp.category}</Badge>
@@ -738,6 +787,16 @@ export default function ExpensesPage() {
                             <td className="p-4 font-bold">{formatCurrency(Number(exp.amount))}</td>
                             <td className="p-4 text-right">
                               <div className="inline-flex gap-1">
+                                {exp.receipt_url && (
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    onClick={() => openReceiptPreview(exp)}
+                                    title="Preview Bill / Receipt"
+                                  >
+                                    <Eye className="h-4 w-4 text-sky-500" />
+                                  </Button>
+                                )}
                                 <Button
                                   size="icon"
                                   variant="ghost"
@@ -1098,13 +1157,55 @@ export default function ExpensesPage() {
               />
             </div>
 
-            <div className="space-y-1.5">
-              <Label>Receipt Attachment (optional)</Label>
+            <div className="space-y-2">
+              <Label>Receipt / Bill Attachment (optional)</Label>
               <Input
                 type="file"
                 accept="image/*,application/pdf"
                 onChange={(e) => setReceiptFile(e.target.files?.[0] ?? null)}
               />
+              {receiptFile && receiptPreviewUrl && (
+                <div className="relative overflow-hidden rounded-xl border bg-muted/30 p-2.5">
+                  <div className="mb-2 flex items-center justify-between text-xs">
+                    <span className="truncate font-medium">{receiptFile.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => setReceiptFile(null)}
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <X className="h-3.5 w-3.5" /> Remove
+                    </button>
+                  </div>
+                  {receiptFile.type === 'application/pdf' ? (
+                    <div className="flex items-center gap-2 rounded-lg border bg-background p-3 text-xs text-muted-foreground">
+                      <FileText className="h-5 w-5 text-sky-500 shrink-0" />
+                      <span>PDF bill ready to upload ({Math.max(1, Math.round(receiptFile.size / 1024))} KB)</span>
+                    </div>
+                  ) : (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={receiptPreviewUrl}
+                      alt="Bill preview"
+                      className="max-h-48 w-full rounded-lg object-contain bg-background"
+                    />
+                  )}
+                </div>
+              )}
+              {!receiptFile && editingExpense?.receipt_url && (
+                <div className="flex items-center justify-between rounded-xl border bg-muted/30 px-3 py-2 text-xs">
+                  <span className="flex items-center gap-1.5 text-muted-foreground">
+                    <Receipt className="h-4 w-4 text-sky-500" /> Existing bill attached
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => openReceiptPreview(editingExpense)}
+                  >
+                    <Eye className="h-3.5 w-3.5" /> Preview
+                  </Button>
+                </div>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
@@ -1117,6 +1218,74 @@ export default function ExpensesPage() {
               </Button>
             </div>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Bill / Receipt Preview Dialog */}
+      <Dialog
+        open={Boolean(viewReceiptExp)}
+        onOpenChange={(o) => {
+          if (!o) {
+            setViewReceiptExp(null);
+            setViewReceiptSignedUrl(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Receipt className="h-5 w-5 text-sky-500" />
+              {viewReceiptExp?.title || 'Bill Preview'}
+            </DialogTitle>
+            <DialogDescription>
+              {viewReceiptExp
+                ? `${formatCurrency(Number(viewReceiptExp.amount))} · ${format(
+                    parseISO(viewReceiptExp.expense_date),
+                    'MMM d, yyyy'
+                  )}`
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+          {loadingReceiptUrl ? (
+            <div className="flex h-64 items-center justify-center text-sm text-muted-foreground">
+              <Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading bill preview...
+            </div>
+          ) : !viewReceiptSignedUrl ? (
+            <div className="rounded-xl border bg-muted/30 p-8 text-center text-sm text-muted-foreground">
+              Unable to load bill preview. Make sure the `receipts` storage bucket exists and is accessible.
+            </div>
+          ) : viewReceiptExp?.receipt_url?.toLowerCase().endsWith('.pdf') ? (
+            <div className="space-y-3">
+              <iframe
+                src={viewReceiptSignedUrl}
+                title="Bill PDF Preview"
+                className="h-[420px] w-full rounded-xl border bg-background"
+              />
+              <div className="flex justify-end">
+                <Button asChild size="sm" variant="outline">
+                  <a href={viewReceiptSignedUrl} target="_blank" rel="noreferrer">
+                    <ExternalLink className="h-4 w-4" /> Open PDF in New Tab
+                  </a>
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={viewReceiptSignedUrl}
+                alt={`Receipt for ${viewReceiptExp?.title}`}
+                className="max-h-[460px] w-full rounded-xl border bg-muted/20 object-contain"
+              />
+              <div className="flex justify-end">
+                <Button asChild size="sm" variant="outline">
+                  <a href={viewReceiptSignedUrl} target="_blank" rel="noreferrer">
+                    <ExternalLink className="h-4 w-4" /> Open Full Image
+                  </a>
+                </Button>
+              </div>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 

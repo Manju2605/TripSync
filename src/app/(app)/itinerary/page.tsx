@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { differenceInDays, format, addDays, parseISO } from 'date-fns';
 import {
@@ -30,6 +31,7 @@ import {
   Check,
   CheckCheck,
   CheckCircle2,
+  Receipt,
   X,
   Loader2,
 } from 'lucide-react';
@@ -37,6 +39,7 @@ import { toast } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers';
 import { sendNotifications } from '@/lib/notifications';
+import { calculateEqualSplits } from '@/lib/settlement';
 import { formatCurrency } from '@/lib/utils';
 import type { ItineraryItem, PlaceSuggestion, Trip, TripMember } from '@/types/database';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -185,6 +188,9 @@ export default function ItineraryPage() {
   const [loadingTrips, setLoadingTrips] = useState(true);
   const [loadingItinerary, setLoadingItinerary] = useState(false);
   const [completedMap, setCompletedMap] = useState<Record<string, boolean>>({});
+  const [expensedMap, setExpensedMap] = useState<Record<string, boolean>>({});
+  const [expensePromptItems, setExpensePromptItems] = useState<ItineraryItem[]>([]);
+  const [addingExpenses, setAddingExpenses] = useState(false);
 
   // Add/Edit Modal
   const [modalOpen, setModalOpen] = useState(false);
@@ -274,6 +280,12 @@ export default function ItineraryPage() {
           }
         }
         setCompletedMap(merged);
+        try {
+          const expRaw = window.localStorage.getItem(`tripsync:itinerary-expensed:${selectedTripId}`);
+          setExpensedMap(expRaw ? (JSON.parse(expRaw) as Record<string, boolean>) : {});
+        } catch {
+          setExpensedMap({});
+        }
       }
       if (sugData) setSuggestions(sugData as PlaceSuggestion[]);
     } finally {
@@ -350,19 +362,112 @@ export default function ItineraryPage() {
     void persistCompletion({ [id]: nextVal });
   };
 
-  const handleToggleDayComplete = () => {
+  const handleCompleteDay = () => {
     if (dayItems.length === 0) return;
-    const targetState = !isDayCompleted;
+
+    const unaddedCostItems = dayItems.filter(
+      (item) => Number(item.estimated_cost) > 0 && !expensedMap[item.id]
+    );
+
+    if (isDayCompleted) {
+      if (unaddedCostItems.length > 0) {
+        setExpensePromptItems(unaddedCostItems);
+      } else {
+        toast.info(`Day ${activeDay} is already completed.`);
+      }
+      return;
+    }
+
     const updates: Record<string, boolean> = {};
     for (const item of dayItems) {
-      updates[item.id] = targetState;
+      updates[item.id] = true;
     }
     void persistCompletion(updates);
-    toast.success(
-      targetState
-        ? `Day ${activeDay} marked as completed!`
-        : `Day ${activeDay} checklist reset.`
-    );
+    toast.success(`Day ${activeDay} marked as completed!`);
+
+    if (unaddedCostItems.length > 0) {
+      setExpensePromptItems(unaddedCostItems);
+    }
+  };
+
+  const handleConfirmAddItineraryExpenses = async () => {
+    if (!user || !selectedTripId || expensePromptItems.length === 0) return;
+    setAddingExpenses(true);
+    try {
+      const supabase = createClient();
+      const activeMemberIds =
+        members.length > 0 ? members.map((m) => m.user_id) : [user.id];
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const nextExpensed = { ...expensedMap };
+      let addedCount = 0;
+      let totalAddedAmount = 0;
+
+      for (const item of expensePromptItems) {
+        const amount = Number(item.estimated_cost || 0);
+        if (amount <= 0) continue;
+
+        const { data: inserted, error } = await supabase
+          .from('expenses')
+          .insert({
+            trip_id: selectedTripId,
+            title: item.activity || item.location_name,
+            amount,
+            category: 'Activities',
+            paid_by: user.id,
+            expense_date: todayIso,
+            description: `From Day ${activeDay} itinerary (${item.location_name})`,
+            split_type: 'equal',
+            created_by: user.id,
+          })
+          .select('id')
+          .single();
+
+        if (error || !inserted) continue;
+
+        const equalMap = calculateEqualSplits(amount, activeMemberIds);
+        const splitsPayload = activeMemberIds.map((uid) => ({
+          expense_id: inserted.id,
+          user_id: uid,
+          amount: equalMap[uid] ?? 0,
+          percentage: null,
+        }));
+        if (splitsPayload.length > 0) {
+          await supabase.from('expense_splits').insert(splitsPayload);
+        }
+
+        nextExpensed[item.id] = true;
+        addedCount += 1;
+        totalAddedAmount += amount;
+      }
+
+      if (addedCount > 0) {
+        setExpensedMap(nextExpensed);
+        try {
+          window.localStorage.setItem(
+            `tripsync:itinerary-expensed:${selectedTripId}`,
+            JSON.stringify(nextExpensed)
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
+        await sendNotifications({
+          userIds: activeMemberIds.filter((id) => id !== user.id),
+          tripId: selectedTripId,
+          type: 'expense_added',
+          title: 'Itinerary Expenses Added',
+          message: `${profile?.full_name || 'A member'} added ${addedCount} Day ${activeDay} itinerary item(s) (${formatCurrency(totalAddedAmount)}) to Expenses.`,
+          link: `/expenses?tripId=${selectedTripId}`,
+        });
+        toast.success(
+          `Added ${addedCount} item${addedCount > 1 ? 's' : ''} (${formatCurrency(totalAddedAmount)}) to Expenses!`
+        );
+      } else {
+        toast.error('Could not add itinerary costs to Expenses.');
+      }
+      setExpensePromptItems([]);
+    } finally {
+      setAddingExpenses(false);
+    }
   };
 
   const dayCost = dayItems.reduce((sum, i) => sum + Number(i.estimated_cost || 0), 0);
@@ -718,7 +823,7 @@ export default function ItineraryPage() {
                 <Button
                   size="sm"
                   variant={isDayCompleted ? 'accent' : 'outline'}
-                  onClick={handleToggleDayComplete}
+                  onClick={handleCompleteDay}
                   className="shrink-0 gap-1.5"
                 >
                   <CheckCheck className="h-4 w-4" />
@@ -878,6 +983,73 @@ export default function ItineraryPage() {
               </Button>
             </div>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Add Day Itinerary Costs to Expenses Prompt */}
+      <Dialog
+        open={expensePromptItems.length > 0}
+        onOpenChange={(o) => !o && !addingExpenses && setExpensePromptItems([])}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Receipt className="h-5 w-5 text-emerald" /> Add Day {activeDay} Costs to Expenses?
+            </DialogTitle>
+            <DialogDescription>
+              You completed Day {activeDay} with estimated activity costs. Would you like to record
+              them in Trip Expenses?
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="divide-y rounded-xl border bg-muted/30">
+              {expensePromptItems.map((item) => (
+                <div key={item.id} className="flex items-center justify-between px-3.5 py-2.5 text-sm">
+                  <div className="min-w-0 pr-3">
+                    <p className="truncate font-medium">{item.activity}</p>
+                    <p className="truncate text-xs text-muted-foreground">{item.location_name}</p>
+                  </div>
+                  <span className="shrink-0 font-semibold text-foreground">
+                    {formatCurrency(Number(item.estimated_cost || 0))}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <div className="flex items-center justify-between rounded-xl border bg-card px-3.5 py-2.5 text-sm">
+              <span className="text-muted-foreground">
+                Total (split equally among {Math.max(1, members.length)} member
+                {members.length === 1 ? '' : 's'})
+              </span>
+              <span className="font-bold text-emerald">
+                {formatCurrency(
+                  expensePromptItems.reduce((sum, i) => sum + Number(i.estimated_cost || 0), 0)
+                )}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <Button variant="ghost" size="sm" asChild>
+                <Link href={`/expenses?tripId=${selectedTripId}`}>View Expenses</Link>
+              </Button>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setExpensePromptItems([])}
+                  disabled={addingExpenses}
+                >
+                  Skip
+                </Button>
+                <Button
+                  type="button"
+                  onClick={handleConfirmAddItineraryExpenses}
+                  disabled={addingExpenses}
+                >
+                  {addingExpenses && <Loader2 className="h-4 w-4 animate-spin" />}
+                  Add to Expenses
+                </Button>
+              </div>
+            </div>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

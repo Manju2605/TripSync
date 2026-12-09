@@ -2,11 +2,13 @@
 
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { ThemeProvider as NextThemesProvider } from 'next-themes';
-import { Toaster } from 'sonner';
+import { Toaster, toast } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import type { Profile } from '@/types/database';
 import { COLOR_THEMES, type ColorThemeId } from '@/constants';
 import type { User } from '@supabase/supabase-js';
+
+export type SignOutScope = 'local' | 'global' | 'others';
 
 interface AuthContextValue {
   user: User | null;
@@ -16,7 +18,7 @@ interface AuthContextValue {
   colorTheme: ColorThemeId;
   setColorTheme: (theme: ColorThemeId) => void;
   refreshProfile: () => Promise<void>;
-  signOut: () => Promise<void>;
+  signOut: (scope?: SignOutScope) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue>({
@@ -108,10 +110,26 @@ export function Providers({ children }: { children: React.ReactNode }) {
     return () => subscription.unsubscribe();
   }, [configured, fetchProfile]);
 
-  const signOut = async () => {
+  const signOut = async (scope: SignOutScope = 'local') => {
     if (!configured) return;
     const supabase = createClient();
-    await supabase.auth.signOut();
+
+    if (scope === 'others') {
+      const { error } = await supabase.auth.signOut({ scope: 'others' });
+      if (error) {
+        toast.error(error.message || 'Could not sign out other devices.');
+        throw error;
+      }
+      toast.success('Signed out of all other devices.');
+      return;
+    }
+
+    const { error } = await supabase.auth.signOut({ scope });
+    if (error && scope === 'global') {
+      toast.error(error.message || 'Could not sign out all devices. Check your connection.');
+      throw error;
+    }
+
     setUser(null);
     setProfile(null);
     window.location.href = '/login';

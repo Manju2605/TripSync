@@ -29,6 +29,7 @@ import {
   MessageCircle,
   PlayCircle,
   HelpCircle,
+  ShieldAlert,
 } from 'lucide-react';
 import { SIDEBAR_NAV_ITEMS } from '@/constants';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
@@ -40,6 +41,7 @@ import { NotificationBell } from '@/components/layout/notification-bell';
 import { SyncyWidget } from '@/components/syncy/SyncyWidget';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -80,6 +82,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [signOutAllOpen, setSignOutAllOpen] = useState(false);
+  const [signingOutAll, setSigningOutAll] = useState(false);
+
+  const handleConfirmSignOutAll = async () => {
+    setSigningOutAll(true);
+    try {
+      await signOut('global');
+      setSignOutAllOpen(false);
+    } catch {
+      // Toast already surfaced by signOut
+    } finally {
+      setSigningOutAll(false);
+    }
+  };
 
   useEffect(() => {
     if (!user || !isSupabaseConfigured()) return;
@@ -304,18 +320,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <ChevronDown className="hidden h-3.5 w-3.5 text-muted-foreground sm:inline-block" />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuContent align="end" className="w-56">
                 <DropdownMenuItem asChild>
                   <Link href="/settings">
                     <User className="h-4 w-4" /> Profile &amp; Settings
                   </Link>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => signOut('local')}>
+                  <LogOut className="h-4 w-4" /> Sign Out (This Device)
+                </DropdownMenuItem>
                 <DropdownMenuItem
-                  onClick={signOut}
+                  onClick={() => setSignOutAllOpen(true)}
                   className="text-destructive focus:text-destructive"
                 >
-                  <LogOut className="h-4 w-4" /> Sign Out
+                  <ShieldAlert className="h-4 w-4" /> Sign Out All Devices
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -426,6 +445,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Global Syncy AI Travel Companion */}
       <SyncyWidget />
+
+      <ConfirmDialog
+        open={signOutAllOpen}
+        onOpenChange={setSignOutAllOpen}
+        title="Sign out of all devices?"
+        description="This will end your active sessions across all phones, tablets, and browsers signed into your account, including this one."
+        confirmLabel="Sign Out All Devices"
+        loading={signingOutAll}
+        onConfirm={handleConfirmSignOutAll}
+      />
     </div>
   );
 }

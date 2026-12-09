@@ -2,7 +2,21 @@
 
 import React, { useEffect, useState } from 'react';
 import { useTheme } from 'next-themes';
-import { User, Save, Upload, Sun, Moon, Monitor, Loader2, ShieldAlert, Palette, Check } from 'lucide-react';
+import {
+  User,
+  Save,
+  Upload,
+  Sun,
+  Moon,
+  Monitor,
+  Loader2,
+  ShieldAlert,
+  ShieldCheck,
+  LogOut,
+  KeyRound,
+  Palette,
+  Check,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers';
@@ -14,9 +28,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 export default function SettingsPage() {
-  const { user, profile, refreshProfile, colorTheme, setColorTheme } = useAuth();
+  const { user, profile, refreshProfile, colorTheme, setColorTheme, signOut } = useAuth();
   const { theme, setTheme } = useTheme();
 
   const [fullName, setFullName] = useState('');
@@ -28,6 +43,12 @@ export default function SettingsPage() {
 
   const [totalTrips, setTotalTrips] = useState(0);
   const [totalPaid, setTotalPaid] = useState(0);
+
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [updatingPassword, setUpdatingPassword] = useState(false);
+  const [sessionAction, setSessionAction] = useState<'others' | 'global' | null>(null);
+  const [revokingSessions, setRevokingSessions] = useState(false);
 
   useEffect(() => {
     if (profile) {
@@ -96,6 +117,46 @@ export default function SettingsPage() {
       toast.success('Profile updated!');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleConfirmSessionAction = async () => {
+    if (!sessionAction) return;
+    setRevokingSessions(true);
+    try {
+      await signOut(sessionAction);
+      setSessionAction(null);
+    } catch {
+      // Error toast handled by signOut
+    } finally {
+      setRevokingSessions(false);
+    }
+  };
+
+  const handleUpdatePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isSupabaseConfigured()) return;
+    if (newPassword.length < 6) {
+      toast.error('Password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      toast.error('Passwords do not match.');
+      return;
+    }
+    setUpdatingPassword(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+      setNewPassword('');
+      setConfirmPassword('');
+      toast.success('Password updated! You can also sign out other devices below.');
+    } finally {
+      setUpdatingPassword(false);
     }
   };
 
@@ -287,6 +348,118 @@ export default function SettingsPage() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Security & Sessions */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-lg">
+            <ShieldCheck className="h-5 w-5 text-sky" /> Security &amp; Sessions
+          </CardTitle>
+          <CardDescription>
+            Protect your account if you signed in on another phone, laptop, or shared browser.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          <div className="rounded-xl border bg-muted/30 p-4 space-y-3">
+            <div>
+              <p className="text-sm font-semibold">Manage Active Devices</p>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Sign out other devices while keeping this browser logged in, or sign out everywhere
+                if you think someone else has access.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setSessionAction('others')}
+                disabled={!user}
+              >
+                <LogOut className="h-4 w-4" /> Sign Out Other Devices
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={() => setSessionAction('global')}
+                disabled={!user}
+              >
+                <ShieldAlert className="h-4 w-4" /> Sign Out All Devices
+              </Button>
+            </div>
+          </div>
+
+          <form onSubmit={handleUpdatePassword} className="space-y-4 border-t pt-5">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <KeyRound className="h-4 w-4 text-sky" /> Change Password
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="new-password" className="text-xs">
+                  New Password
+                </Label>
+                <Input
+                  id="new-password"
+                  type="password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Minimum 6 characters"
+                  minLength={6}
+                  autoComplete="new-password"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="confirm-password" className="text-xs">
+                  Confirm New Password
+                </Label>
+                <Input
+                  id="confirm-password"
+                  type="password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter new password"
+                  minLength={6}
+                  autoComplete="new-password"
+                />
+              </div>
+            </div>
+            <Button
+              type="submit"
+              variant="secondary"
+              disabled={updatingPassword || !newPassword || !confirmPassword}
+            >
+              {updatingPassword ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <KeyRound className="h-4 w-4" />
+              )}
+              Update Password
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+
+      <ConfirmDialog
+        open={sessionAction !== null}
+        onOpenChange={(open) => {
+          if (!open) setSessionAction(null);
+        }}
+        title={
+          sessionAction === 'global'
+            ? 'Sign out of all devices?'
+            : 'Sign out of all other devices?'
+        }
+        description={
+          sessionAction === 'global'
+            ? 'This will end your active sessions across every phone, tablet, and browser signed into your account, including this one.'
+            : 'All other phones, tablets, and browsers signed into your account will be logged out. Your current session will stay active.'
+        }
+        confirmLabel={
+          sessionAction === 'global' ? 'Sign Out All Devices' : 'Sign Out Other Devices'
+        }
+        variant={sessionAction === 'global' ? 'destructive' : 'default'}
+        loading={revokingSessions}
+        onConfirm={handleConfirmSessionAction}
+      />
     </div>
   );
 }

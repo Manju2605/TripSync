@@ -132,32 +132,49 @@ export function AndroidRuntime() {
 
     void setup();
 
-    // Remove Netlify injected floating "Powered by Netlify" badge inside Android WebView
-    const hideNetlifyBadge = () => {
+    // Hide or reposition Netlify injected floating "Powered by Netlify" badge (supports Shadow DOM)
+    const handleNetlifyBadge = () => {
       try {
-        const candidates = document.querySelectorAll('a, div, iframe, aside, footer');
-        candidates.forEach((el) => {
-          const text = el.textContent?.trim() || '';
+        const allNodes = document.querySelectorAll('*');
+        allNodes.forEach((el) => {
+          const tag = el.tagName.toLowerCase();
+          const id = (el.id || '').toLowerCase();
+          const cls = typeof el.className === 'string' ? el.className.toLowerCase() : '';
           const href = el.getAttribute('href') || '';
           const src = el.getAttribute('src') || '';
-          if (
-            (text === 'Powered by Netlify' ||
-              href.includes('netlify.com') ||
-              src.includes('netlify')) &&
-            getComputedStyle(el).position === 'fixed'
-          ) {
-            (el as HTMLElement).style.setProperty('display', 'none', 'important');
+          const shadowText = el.shadowRoot?.textContent || '';
+          const lightText = el.textContent || '';
+
+          const isNetlifyNode =
+            tag.includes('netlify') ||
+            id.includes('netlify') ||
+            cls.includes('netlify') ||
+            href.includes('netlify.com') ||
+            src.includes('netlify') ||
+            shadowText.includes('Powered by Netlify') ||
+            (lightText.trim() === 'Powered by Netlify' &&
+              getComputedStyle(el).position === 'fixed');
+
+          if (isNetlifyNode) {
+            const htmlEl = el as HTMLElement;
+            htmlEl.style.setProperty('display', 'none', 'important');
+            htmlEl.style.setProperty('visibility', 'hidden', 'important');
+            htmlEl.style.setProperty('pointer-events', 'none', 'important');
+            htmlEl.style.setProperty('top', '72px', 'important');
+            htmlEl.style.setProperty('bottom', 'auto', 'important');
           }
         });
       } catch {
         // Ignore DOM scan errors
       }
     };
-    hideNetlifyBadge();
-    const observer = new MutationObserver(hideNetlifyBadge);
-    observer.observe(document.body, { childList: true, subtree: true });
+    handleNetlifyBadge();
+    const timer = window.setTimeout(handleNetlifyBadge, 1200);
+    const observer = new MutationObserver(handleNetlifyBadge);
+    observer.observe(document.documentElement, { childList: true, subtree: true });
 
     return () => {
+      window.clearTimeout(timer);
       observer.disconnect();
       for (const h of handles) {
         void h.remove().catch(() => {});

@@ -79,7 +79,15 @@ export function SyncyWidget() {
       </AnimatePresence>
 
       {!isOpen && (
-        <div className="fixed bottom-20 right-4 z-40 flex flex-col items-end gap-2 lg:bottom-[68px] lg:right-6">
+        <motion.div
+          drag
+          dragMomentum={false}
+          className={
+            pathname?.startsWith('/chat')
+              ? 'fixed right-3 top-[4.5rem] z-40 flex flex-col items-end gap-2 sm:right-6 sm:top-20'
+              : 'fixed bottom-20 right-4 z-40 flex flex-col items-end gap-2 lg:bottom-[68px] lg:right-6'
+          }
+        >
           <AnimatePresence>
             {showTooltip && (
               <motion.div
@@ -123,7 +131,7 @@ export function SyncyWidget() {
               aria-hidden="true"
             />
           </motion.button>
-        </div>
+        </motion.div>
       )}
     </>
   );

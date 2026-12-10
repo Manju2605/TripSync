@@ -115,7 +115,7 @@ export default function WatchPartyPage() {
     currentRoomRef.current = currentRoom;
   }, [currentRoom]);
 
-  // Load official YouTube IFrame API
+  // Load official YouTube IFrame API (with polling fallback if script already exists)
   useEffect(() => {
     if (window.YT?.Player) {
       setYtReady(true);
@@ -129,10 +129,21 @@ export default function WatchPartyPage() {
       tag.src = 'https://www.youtube.com/iframe_api';
       document.head.appendChild(tag);
     }
+    const prevReady = window.onYouTubeIframeAPIReady;
     window.onYouTubeIframeAPIReady = () => {
+      prevReady?.();
       setYtReady(true);
     };
+    const poll = window.setInterval(() => {
+      if (window.YT?.Player) {
+        setYtReady(true);
+        window.clearInterval(poll);
+      }
+    }, 250);
+    return () => window.clearInterval(poll);
   }, []);
+
+  const [ytEmbedError, setYtEmbedError] = useState<string | null>(null);
 
   const parsedCurrentMedia = useMemo(() => {
     if (!currentRoom?.current_video_id) return null;
@@ -349,24 +360,28 @@ export default function WatchPartyPage() {
 
     const videoId = parsedCurrentMedia.src;
     if (!playerRef.current) {
-      ytWrapperRef.current.innerHTML = '';
-      const mountNode = document.createElement('div');
-      mountNode.style.width = '100%';
-      mountNode.style.height = '100%';
-      ytWrapperRef.current.appendChild(mountNode);
+      setYtEmbedError(null);
+      const iframeEl = ytWrapperRef.current.querySelector('iframe');
+      const targetNode: HTMLElement = iframeEl || document.createElement('div');
+      if (!iframeEl) {
+        ytWrapperRef.current.innerHTML = '';
+        targetNode.style.width = '100%';
+        targetNode.style.height = '100%';
+        ytWrapperRef.current.appendChild(targetNode);
+      }
 
-      playerRef.current = new window.YT.Player(mountNode, {
-        height: '100%',
-        width: '100%',
-        videoId,
-        playerVars: {
-          autoplay: 1,
-          playsinline: 1,
-          enablejsapi: 1,
-          modestbranding: 1,
-          rel: 0,
-          origin: typeof window !== 'undefined' ? window.location.origin : undefined,
-        },
+      playerRef.current = new window.YT.Player(targetNode, {
+        ...(iframeEl ? {} : { height: '100%', width: '100%', videoId }),
+        playerVars: iframeEl
+          ? undefined
+          : {
+              autoplay: currentRoom.playback_status === 'playing' ? 1 : 0,
+              playsinline: 1,
+              enablejsapi: 1,
+              modestbranding: 1,
+              rel: 0,
+              origin: typeof window !== 'undefined' ? window.location.origin : undefined,
+            },
         events: {
           onReady: (event: { target?: { getIframe?: () => HTMLIFrameElement } }) => {
             try {
@@ -385,12 +400,19 @@ export default function WatchPartyPage() {
               if (targetPos > 1) playerRef.current?.seekTo?.(targetPos, true);
               if (latest.playback_status === 'playing') {
                 playerRef.current?.playVideo?.();
-              } else {
-                playerRef.current?.pauseVideo?.();
               }
               setLocalOutOfSync(false);
             } catch {
               // Ignore player readiness race
+            }
+          },
+          onError: (event: { data: number }) => {
+            if (event?.data === 101 || event?.data === 150) {
+              setYtEmbedError(
+                'This YouTube video has embedding disabled by its owner. Try another video or open directly on YouTube.'
+              );
+            } else {
+              setYtEmbedError('Could not load this YouTube video in the embedded player.');
             }
           },
           onStateChange: (event: { data: number }) => {
@@ -772,7 +794,33 @@ export default function WatchPartyPage() {
                     </p>
                   </div>
                 ) : parsedCurrentMedia.type === 'youtube' ? (
-                  <div ref={ytWrapperRef} className="absolute inset-0 h-full w-full" />
+                  <div ref={ytWrapperRef} className="relative h-full w-full">
+                    <iframe
+                      src={`https://www.youtube.com/embed/${parsedCurrentMedia.src}?enablejsapi=1&playsinline=1&rel=0&modestbranding=1${
+                        typeof window !== 'undefined'
+                          ? `&origin=${encodeURIComponent(window.location.origin)}`
+                          : ''
+                      }`}
+                      title={currentRoom.current_video_title || 'YouTube Watch Party'}
+                      className="h-full w-full border-0"
+                      allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                      allowFullScreen
+                    />
+                    {ytEmbedError && (
+                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/90 p-6 text-center text-white">
+                        <p className="max-w-sm text-xs text-white/85">{ytEmbedError}</p>
+                        <Button size="sm" variant="secondary" asChild>
+                          <a
+                            href={`https://www.youtube.com/watch?v=${parsedCurrentMedia.src}`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            Watch on YouTube
+                          </a>
+                        </Button>
+                      </div>
+                    )}
+                  </div>
                 ) : parsedCurrentMedia.type === 'video' ? (
                   <video
                     ref={(el) => {

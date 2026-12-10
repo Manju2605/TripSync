@@ -144,6 +144,7 @@ export default function WatchPartyPage() {
   }, []);
 
   const [ytEmbedError, setYtEmbedError] = useState<string | null>(null);
+  const isApplyingRemoteSyncRef = useRef(false);
 
   const parsedCurrentMedia = useMemo(() => {
     if (!currentRoom?.current_video_id) return null;
@@ -297,6 +298,10 @@ export default function WatchPartyPage() {
         const player = playerRef.current;
         if (player) {
           try {
+            isApplyingRemoteSyncRef.current = true;
+            window.setTimeout(() => {
+              isApplyingRemoteSyncRef.current = false;
+            }, 800);
             if (typeof player.getCurrentTime === 'function') {
               const currentPos = player.getCurrentTime();
               if (Math.abs(currentPos - expectedPos) > seekThreshold) {
@@ -361,27 +366,24 @@ export default function WatchPartyPage() {
     const videoId = parsedCurrentMedia.src;
     if (!playerRef.current) {
       setYtEmbedError(null);
-      const iframeEl = ytWrapperRef.current.querySelector('iframe');
-      const targetNode: HTMLElement = iframeEl || document.createElement('div');
-      if (!iframeEl) {
-        ytWrapperRef.current.innerHTML = '';
-        targetNode.style.width = '100%';
-        targetNode.style.height = '100%';
-        ytWrapperRef.current.appendChild(targetNode);
-      }
+      ytWrapperRef.current.innerHTML = '';
+      const mountNode = document.createElement('div');
+      mountNode.style.width = '100%';
+      mountNode.style.height = '100%';
+      ytWrapperRef.current.appendChild(mountNode);
 
-      playerRef.current = new window.YT.Player(targetNode, {
-        ...(iframeEl ? {} : { height: '100%', width: '100%', videoId }),
-        playerVars: iframeEl
-          ? undefined
-          : {
-              autoplay: currentRoom.playback_status === 'playing' ? 1 : 0,
-              playsinline: 1,
-              enablejsapi: 1,
-              modestbranding: 1,
-              rel: 0,
-              origin: typeof window !== 'undefined' ? window.location.origin : undefined,
-            },
+      playerRef.current = new window.YT.Player(mountNode, {
+        height: '100%',
+        width: '100%',
+        videoId,
+        playerVars: {
+          autoplay: currentRoom.playback_status === 'playing' ? 1 : 0,
+          playsinline: 1,
+          enablejsapi: 1,
+          modestbranding: 1,
+          rel: 0,
+          origin: typeof window !== 'undefined' ? window.location.origin : undefined,
+        },
         events: {
           onReady: (event: { target?: { getIframe?: () => HTMLIFrameElement } }) => {
             try {
@@ -399,6 +401,10 @@ export default function WatchPartyPage() {
               const targetPos = computeExpectedPosition(latest);
               if (targetPos > 1) playerRef.current?.seekTo?.(targetPos, true);
               if (latest.playback_status === 'playing') {
+                isApplyingRemoteSyncRef.current = true;
+                window.setTimeout(() => {
+                  isApplyingRemoteSyncRef.current = false;
+                }, 800);
                 playerRef.current?.playVideo?.();
               }
               setLocalOutOfSync(false);
@@ -419,10 +425,17 @@ export default function WatchPartyPage() {
             // YT.PlayerState: 1 = PLAYING, 2 = PAUSED
             const latest = currentRoomRef.current;
             if (!latest) return;
-            if (event.data === 2 && latest.playback_status === 'playing') {
-              setLocalOutOfSync(true);
-            } else if (event.data === 1 && latest.playback_status === 'playing') {
+            if (event.data === 1) {
               setLocalOutOfSync(false);
+              if (!isApplyingRemoteSyncRef.current && latest.playback_status !== 'playing') {
+                void handleSyncPlayback('playing');
+              }
+            } else if (event.data === 2) {
+              if (!isApplyingRemoteSyncRef.current && latest.playback_status === 'playing') {
+                void handleSyncPlayback('paused');
+              } else if (latest.playback_status === 'playing') {
+                setLocalOutOfSync(true);
+              }
             }
           },
         },
@@ -794,20 +807,10 @@ export default function WatchPartyPage() {
                     </p>
                   </div>
                 ) : parsedCurrentMedia.type === 'youtube' ? (
-                  <div ref={ytWrapperRef} className="relative h-full w-full">
-                    <iframe
-                      src={`https://www.youtube.com/embed/${parsedCurrentMedia.src}?enablejsapi=1&playsinline=1&rel=0&modestbranding=1${
-                        typeof window !== 'undefined'
-                          ? `&origin=${encodeURIComponent(window.location.origin)}`
-                          : ''
-                      }`}
-                      title={currentRoom.current_video_title || 'YouTube Watch Party'}
-                      className="h-full w-full border-0"
-                      allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-                      allowFullScreen
-                    />
+                  <div className="relative h-full w-full">
+                    <div ref={ytWrapperRef} className="absolute inset-0 h-full w-full" />
                     {ytEmbedError && (
-                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/90 p-6 text-center text-white">
+                      <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-black/90 p-6 text-center text-white">
                         <p className="max-w-sm text-xs text-white/85">{ytEmbedError}</p>
                         <Button size="sm" variant="secondary" asChild>
                           <a

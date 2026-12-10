@@ -29,6 +29,7 @@ import {
 import { sendNotifications } from '@/lib/notifications';
 import { formatFileSize } from '@/lib/utils';
 import { captureOrPickImage } from '@/lib/native/camera';
+import { downloadToAndroidLocalStorage } from '@/lib/native/download';
 import { isCapacitorAndroid, isNativeApp } from '@/lib/native/platform';
 import type { DocumentCategory, TravelDocument, Trip } from '@/types/database';
 import { Card, CardContent } from '@/components/ui/card';
@@ -224,6 +225,13 @@ export default function TravelVaultPage() {
     const url = await getSignedUrl(doc.file_path, doc.file_name);
     if (!url) return;
 
+    if (isCapacitorAndroid()) {
+      const enqueued = await downloadToAndroidLocalStorage(url, doc.file_name);
+      if (enqueued) {
+        toast.success(`Saving "${doc.file_name}" to your phone's Downloads folder`);
+        return;
+      }
+    }
     if (isNativeApp()) {
       window.open(url, '_system');
       toast.success(`Downloading ${doc.file_name}...`);

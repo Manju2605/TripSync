@@ -382,8 +382,9 @@ html {
   scroll-behavior: smooth;
 }
 
-/* Hide Netlify injected drawer / badge so it never overlaps mobile navigation */
-iframe[src*='netlify'],
+/* Hide Netlify injected drawer / badge without matching YouTube embeds whose origin param contains netlify.app */
+iframe[src^='https://app.netlify.com'],
+iframe[src*='/.netlify/'],
 a[href*='netlify.com'][style*='position: fixed'],
 div[data-netlify-deploy-id],
 #netlify-badge,

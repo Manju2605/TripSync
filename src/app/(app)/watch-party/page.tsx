@@ -468,7 +468,22 @@ export default function WatchPartyPage() {
 
   // Sync YouTube Player OR HTML5 Audio/Video Player with room state
   useEffect(() => {
-    if (!currentRoom || !parsedCurrentMedia) return;
+    if (!currentRoom || !parsedCurrentMedia) {
+      if (playerRef.current) {
+        try {
+          playerRef.current.destroy?.();
+        } catch {
+          // Ignore teardown errors
+        }
+        playerRef.current = null;
+        playerReadyRef.current = false;
+        loadedVideoIdRef.current = null;
+      }
+      if (ytWrapperRef.current) {
+        ytWrapperRef.current.innerHTML = '';
+      }
+      return;
+    }
 
     const expectedPos = computeExpectedPosition(currentRoom);
 

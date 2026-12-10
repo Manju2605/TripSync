@@ -264,7 +264,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main Content Wrapper */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-x-clip pb-24 lg:pb-0">
+      <div
+        className={cn(
+          'flex min-w-0 flex-1 flex-col pb-24 lg:pb-0',
+          !pathname?.startsWith('/watch-party') && 'overflow-x-clip'
+        )}
+      >
         {/* Top Header Bar */}
         <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-1.5 border-b border-border/70 bg-background/80 px-3 backdrop-blur-xl sm:gap-4 sm:px-6 dark:border-white/[0.07] dark:bg-background/80">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-3">

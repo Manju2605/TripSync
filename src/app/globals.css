@@ -368,6 +368,29 @@
   .cyan-glow {
     box-shadow: 0 0 24px rgba(34, 211, 238, 0.42);
   }
+  .pt-safe {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+/* Android / touch UX polish (avoid overflow-x:hidden on html/body so native momentum scroll stays 60fps) */
+html {
+  -webkit-tap-highlight-color: transparent;
+  scroll-behavior: smooth;
+}
+
+/* Hide Netlify injected drawer / badge so it never overlaps mobile navigation */
+iframe[src*='netlify'],
+a[href*='netlify.com'][style*='position: fixed'],
+div[data-netlify-deploy-id],
+#netlify-badge,
+.netlify-badge {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
 }
 
 /* Custom subtle scrollbars */

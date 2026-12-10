@@ -15,6 +15,7 @@ import {
   Users,
   FileText,
   Loader2,
+  Camera,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
@@ -26,6 +27,8 @@ import {
 } from '@/constants';
 import { sendNotifications } from '@/lib/notifications';
 import { formatFileSize } from '@/lib/utils';
+import { captureOrPickImage } from '@/lib/native/camera';
+import { isNativeApp } from '@/lib/native/platform';
 import type { DocumentCategory, TravelDocument, Trip } from '@/types/database';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -441,16 +444,35 @@ export default function TravelVaultPage() {
           <form onSubmit={handleUpload} className="space-y-4">
             <div className="space-y-1.5">
               <Label>File</Label>
-              <Input
-                type="file"
-                accept=".pdf,.jpg,.jpeg,.png,.webp,.docx,.doc"
-                onChange={(e) => {
-                  const f = e.target.files?.[0] ?? null;
-                  setFile(f);
-                  if (f && !title) setTitle(f.name.replace(/\.[^/.]+$/, ''));
-                }}
-                required
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  type="file"
+                  accept=".pdf,.jpg,.jpeg,.png,.webp,.docx,.doc"
+                  className="flex-1 min-w-[200px]"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] ?? null;
+                    setFile(f);
+                    if (f && !title) setTitle(f.name.replace(/\.[^/.]+$/, ''));
+                  }}
+                  required={!file}
+                />
+                {isNativeApp() && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={async () => {
+                      const captured = await captureOrPickImage('vault');
+                      if (captured) {
+                        setFile(captured);
+                        if (!title) setTitle(captured.name.replace(/\.[^/.]+$/, ''));
+                      }
+                    }}
+                  >
+                    <Camera className="h-4 w-4" /> Camera
+                  </Button>
+                )}
+              </div>
             </div>
 
             <div className="space-y-1.5">

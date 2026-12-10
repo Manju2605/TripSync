@@ -79,14 +79,20 @@ export function SyncyWidget() {
       </AnimatePresence>
 
       {!isOpen && (
-        <div className="fixed bottom-20 right-4 z-40 flex flex-col items-end gap-2 lg:bottom-[68px] lg:right-6">
+        <div
+          className={
+            pathname?.startsWith('/chat')
+              ? 'pointer-events-none fixed right-3 top-[4.5rem] z-40 flex flex-col items-end gap-2 sm:right-6 sm:top-20'
+              : 'pointer-events-none fixed bottom-28 right-4 z-40 flex flex-col items-end gap-2 lg:bottom-[68px] lg:right-6'
+          }
+        >
           <AnimatePresence>
             {showTooltip && (
               <motion.div
                 initial={prefersReduced ? false : { opacity: 0, y: 6, scale: 0.95 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={prefersReduced ? undefined : { opacity: 0, y: 4, scale: 0.95 }}
-                className="flex items-center gap-2 rounded-2xl border border-border/80 bg-card px-3.5 py-2 text-xs shadow-lg dark:border-white/15 dark:bg-[#0d192e]"
+                className="pointer-events-auto flex items-center gap-2 rounded-2xl border border-border/80 bg-card px-3.5 py-2 text-xs shadow-lg dark:border-white/15 dark:bg-[#0d192e]"
               >
                 <button
                   type="button"
@@ -115,7 +121,7 @@ export function SyncyWidget() {
             whileHover={prefersReduced ? undefined : { scale: 1.06 }}
             whileTap={prefersReduced ? undefined : { scale: 0.96 }}
             aria-label="Open Syncy AI Travel Companion"
-            className="group relative flex h-14 w-14 items-center justify-center rounded-full border border-sky-200/90 bg-gradient-to-br from-white via-sky-50 to-cyan-100 shadow-[0_10px_28px_rgba(8,145,178,0.28)] transition-shadow hover:shadow-[0_12px_32px_rgba(34,211,238,0.42)] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 dark:border-cyan-400/35 dark:from-[#0f223d] dark:via-[#0b182e] dark:to-[#0d2740]"
+            className="pointer-events-auto group relative flex h-14 w-14 items-center justify-center rounded-full border border-sky-200/90 bg-gradient-to-br from-white via-sky-50 to-cyan-100 shadow-[0_10px_28px_rgba(8,145,178,0.28)] transition-shadow hover:shadow-[0_12px_32px_rgba(34,211,238,0.42)] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 dark:border-cyan-400/35 dark:from-[#0f223d] dark:via-[#0b182e] dark:to-[#0d2740]"
           >
             <SyncyAvatar size={46} mood={hovered ? 'waving' : 'idle'} floating />
             <span

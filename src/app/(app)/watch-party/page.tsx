@@ -23,12 +23,19 @@ import {
   MonitorOff,
   RotateCcw,
   RefreshCw,
+  ClipboardPaste,
+  Share2,
+  ListMusic,
+  MessageCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers';
 import { sendNotifications } from '@/lib/notifications';
-import { generateJoinCode, getInitials, parseMediaSource } from '@/lib/utils';
+import { nativeCopy, nativeReadClipboard, nativeShare } from '@/lib/native/share';
+import { triggerHaptic } from '@/lib/native/haptics';
+import { isCapacitorAndroid } from '@/lib/native/platform';
+import { cn, generateJoinCode, getInitials, parseMediaSource } from '@/lib/utils';
 import { useScreenShare } from '@/components/watch-party/use-screen-share';
 import { ScreenShareStage } from '@/components/watch-party/screen-share-stage';
 import type {
@@ -93,9 +100,14 @@ export default function WatchPartyPage() {
   const loadedVideoIdRef = useRef<string | null>(null);
   const htmlMediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
   const currentRoomRef = useRef<MusicRoom | null>(null);
+  const queueRef = useRef<MusicQueueItem[]>([]);
+  const localOutOfSyncRef = useRef(false);
+  const autoplayCheckTimerRef = useRef<number | null>(null);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
   const [ytReady, setYtReady] = useState(false);
   const [localOutOfSync, setLocalOutOfSync] = useState(false);
   const [syncingMedia, setSyncingMedia] = useState(false);
+  const [mobileTab, setMobileTab] = useState<'media' | 'queue' | 'chat' | 'crew'>('media');
 
   const {
     isPresenting,
@@ -115,6 +127,18 @@ export default function WatchPartyPage() {
   useEffect(() => {
     currentRoomRef.current = currentRoom;
   }, [currentRoom]);
+
+  useEffect(() => {
+    queueRef.current = queue;
+  }, [queue]);
+
+  useEffect(() => {
+    localOutOfSyncRef.current = localOutOfSync;
+  }, [localOutOfSync]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [messages.length, mobileTab]);
 
   // Load official YouTube IFrame API
   useEffect(() => {
@@ -272,6 +296,9 @@ export default function WatchPartyPage() {
   // Destroy YouTube player cleanly on unmount
   useEffect(() => {
     return () => {
+      if (autoplayCheckTimerRef.current) {
+        window.clearTimeout(autoplayCheckTimerRef.current);
+      }
       try {
         playerRef.current?.destroy?.();
       } catch {
@@ -310,10 +337,25 @@ export default function WatchPartyPage() {
             }
             if (room.playback_status === 'playing') {
               player.playVideo?.();
+              setLocalOutOfSync(false);
+              if (autoplayCheckTimerRef.current) {
+                window.clearTimeout(autoplayCheckTimerRef.current);
+              }
+              autoplayCheckTimerRef.current = window.setTimeout(() => {
+                try {
+                  const state = playerRef.current?.getPlayerState?.();
+                  const latest = currentRoomRef.current;
+                  if (latest?.playback_status === 'playing' && state !== 1 && state !== 3) {
+                    setLocalOutOfSync(true);
+                  }
+                } catch {
+                  // Ignore
+                }
+              }, 950);
             } else {
               player.pauseVideo?.();
+              setLocalOutOfSync(false);
             }
-            setLocalOutOfSync(false);
           } catch {
             // Ignore transient YT player state errors
           }
@@ -429,13 +471,35 @@ export default function WatchPartyPage() {
             }
           },
           onStateChange: (event: { data: number }) => {
-            // YT.PlayerState: 1 = PLAYING, 2 = PAUSED
+            // YT.PlayerState: 0 = ENDED, 1 = PLAYING, 2 = PAUSED
             const latest = currentRoomRef.current;
             if (!latest) return;
             if (event.data === 2 && latest.playback_status === 'playing') {
               setLocalOutOfSync(true);
             } else if (event.data === 1 && latest.playback_status === 'playing') {
               setLocalOutOfSync(false);
+            } else if (
+              event.data === 0 &&
+              latest.host_id === user?.id &&
+              queueRef.current.length > 0
+            ) {
+              const next = queueRef.current[0];
+              const supabase = createClient();
+              void (async () => {
+                await supabase.from('music_queue').update({ is_played: true }).eq('id', next.id);
+                await supabase
+                  .from('music_rooms')
+                  .update({
+                    current_video_id: next.video_id,
+                    current_video_title: next.title,
+                    current_video_thumbnail: next.thumbnail_url || null,
+                    playback_status: 'playing',
+                    playback_position: 0,
+                    playback_updated_at: new Date().toISOString(),
+                  })
+                  .eq('id', latest.id);
+                await loadRoomState(latest.id);
+              })();
             }
           },
           onError: (event: { data: number }) => {
@@ -479,7 +543,85 @@ export default function WatchPartyPage() {
     currentRoom?.playback_updated_at,
     computeExpectedPosition,
     applyLocalSync,
+    loadRoomState,
+    user?.id,
   ]);
+
+  // Auto-sync when Android APK or browser tab resumes from background
+  useEffect(() => {
+    if (!currentRoom?.id || !isSupabaseConfigured()) return;
+    const roomId = currentRoom.id;
+
+    const handleResumeSync = async () => {
+      try {
+        const supabase = createClient();
+        const { data: freshRoom } = await supabase
+          .from('music_rooms')
+          .select('*, host:profiles!music_rooms_host_id_fkey(*)')
+          .eq('id', roomId)
+          .single();
+        if (freshRoom) {
+          const target = freshRoom as MusicRoom;
+          setCurrentRoom(target);
+          applyLocalSync(target, 0.8);
+        }
+      } catch {
+        // Ignore resume sync error
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void handleResumeSync();
+      }
+    };
+
+    window.addEventListener('tripsync:app-resumed', handleResumeSync);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('tripsync:app-resumed', handleResumeSync);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [currentRoom?.id, applyLocalSync]);
+
+  // Gentle periodic drift guard every 5s while room is actively playing
+  useEffect(() => {
+    if (!currentRoom || currentRoom.playback_status !== 'playing' || !parsedCurrentMedia) return;
+    const interval = window.setInterval(() => {
+      if (localOutOfSyncRef.current) return;
+      const latest = currentRoomRef.current;
+      if (!latest || latest.playback_status !== 'playing') return;
+
+      const expected = computeExpectedPosition(latest);
+      if (parsedCurrentMedia.type === 'youtube') {
+        const player = playerRef.current;
+        if (player && playerReadyRef.current && typeof player.getCurrentTime === 'function') {
+          try {
+            const state = player.getPlayerState?.();
+            if (state === 1) {
+              const actual = player.getCurrentTime();
+              if (Math.abs(actual - expected) > 3.5) {
+                player.seekTo?.(expected, true);
+              }
+            }
+          } catch {
+            // Ignore
+          }
+        }
+      } else if (
+        htmlMediaRef.current &&
+        (parsedCurrentMedia.type === 'audio' || parsedCurrentMedia.type === 'video') &&
+        !htmlMediaRef.current.paused
+      ) {
+        const actual = htmlMediaRef.current.currentTime || 0;
+        if (Math.abs(actual - expected) > 3.5) {
+          htmlMediaRef.current.currentTime = Math.max(0, expected);
+        }
+      }
+    }, 5000);
+
+    return () => window.clearInterval(interval);
+  }, [currentRoom, currentRoom?.playback_status, parsedCurrentMedia, computeExpectedPosition]);
 
   const handleCreateRoom = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -565,10 +707,12 @@ export default function WatchPartyPage() {
 
   const handleSyncPlayback = async (status: 'playing' | 'paused') => {
     if (!currentRoom) return;
-    const pos =
+    void triggerHaptic('light');
+    const rawPos =
       parsedCurrentMedia?.type === 'youtube'
         ? playerRef.current?.getCurrentTime?.() ?? currentRoom.playback_position ?? 0
         : htmlMediaRef.current?.currentTime ?? currentRoom.playback_position ?? 0;
+    const pos = Math.max(0, Number(rawPos) || 0);
 
     const supabase = createClient();
     await supabase
@@ -585,6 +729,7 @@ export default function WatchPartyPage() {
 
   const handleCatchUpSync = async () => {
     if (!currentRoom) return;
+    void triggerHaptic('light');
     setSyncingMedia(true);
     try {
       const supabase = createClient();
@@ -654,10 +799,22 @@ export default function WatchPartyPage() {
       );
       return;
     }
+    void triggerHaptic('medium');
     const finalTitle = customTitleInput.trim() || parsed.title;
     await handlePlayOrQueueMedia(parsed.idOrUrl, finalTitle, parsed.thumbnailUrl, playNow);
     setMediaUrlInput('');
     setCustomTitleInput('');
+  };
+
+  const handlePasteClipboard = async () => {
+    const text = await nativeReadClipboard();
+    if (!text) {
+      toast.info('Clipboard is empty or permission denied — paste directly in the field.');
+      return;
+    }
+    setMediaUrlInput(text);
+    void triggerHaptic('light');
+    toast.success('Link pasted! Tap Play Now or Add to Queue.');
   };
 
   const handleSearchYouTube = async (e: React.FormEvent) => {
@@ -743,295 +900,409 @@ export default function WatchPartyPage() {
     const activeScreenStream = isPresenting ? localStream : remoteStream;
 
     return (
-      <div className="space-y-6">
-        {/* Room Header */}
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border bg-card p-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-rose-500/15 text-rose-500">
-              <Music className="h-6 w-6" />
+      <div className="space-y-4 sm:space-y-6">
+        {/* Compact Room Header */}
+        <div className="flex flex-col gap-3 rounded-2xl border bg-card p-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:p-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-500/15 text-rose-500 sm:h-11 sm:w-11">
+              <Music className="h-5 w-5 sm:h-6 sm:w-6" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-xl font-bold">{currentRoom.name}</h1>
-                <Badge variant="secondary" className="font-mono">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="truncate text-base font-bold sm:text-xl">{currentRoom.name}</h1>
+                <Badge variant="secondary" className="shrink-0 font-mono text-[11px]">
                   {currentRoom.room_code}
                 </Badge>
               </div>
-              <p className="text-xs text-muted-foreground">
+              <p className="truncate text-xs text-muted-foreground">
                 Host: {currentRoom.host?.full_name || 'Host'} · {roomMembers.length} listening
+                {isCapacitorAndroid() ? ' · APK Sync' : ''}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <Button
               size="sm"
               variant={isPresenting ? 'destructive' : 'accent'}
-              onClick={() => (isPresenting ? stopScreenShare(true) : startScreenShare())}
+              className="h-9 flex-1 sm:flex-none"
+              onClick={() => {
+                void triggerHaptic('medium');
+                if (isPresenting) stopScreenShare(true);
+                else void startScreenShare();
+              }}
             >
               {isPresenting ? (
                 <>
-                  <MonitorOff className="h-4 w-4" /> Stop Screen Share
+                  <MonitorOff className="h-4 w-4" /> Stop Share
                 </>
               ) : (
                 <>
-                  <MonitorUp className="h-4 w-4" /> Share Screen
+                  <MonitorUp className="h-4 w-4" /> Share
                 </>
               )}
             </Button>
             <Button
               size="sm"
               variant="outline"
-              onClick={() => {
-                navigator.clipboard.writeText(currentRoom.room_code);
-                toast.success(`Copied room code ${currentRoom.room_code}`);
+              className="h-9"
+              onClick={async () => {
+                const ok = await nativeCopy(currentRoom.room_code);
+                if (ok) toast.success(`Copied room code ${currentRoom.room_code}`);
               }}
             >
-              <Copy className="h-4 w-4" /> Copy Code
+              <Copy className="h-4 w-4" /> <span className="hidden sm:inline">Copy</span> Code
             </Button>
-            <Button size="sm" variant="outline" onClick={() => handleLeaveOrClose(false)}>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-9"
+              onClick={() =>
+                void nativeShare({
+                  title: `Join "${currentRoom.name}" on TripSync Watch Party`,
+                  text: `Join my TripSync Watch Party "${currentRoom.name}" using code ${currentRoom.room_code}`,
+                  url: 'https://tripsync-479.netlify.app/watch-party',
+                })
+              }
+            >
+              <Share2 className="h-4 w-4" />
+              <span className="sr-only sm:not-sr-only">Invite</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-9"
+              onClick={() => {
+                void triggerHaptic('light');
+                void handleLeaveOrClose(false);
+              }}
+            >
               <LogOut className="h-4 w-4" /> Leave
             </Button>
             {isHost && (
-              <Button size="sm" variant="destructive" onClick={() => handleLeaveOrClose(true)}>
-                <XCircle className="h-4 w-4" /> Close Room
+              <Button
+                size="sm"
+                variant="destructive"
+                className="h-9"
+                onClick={() => {
+                  void triggerHaptic('warning');
+                  void handleLeaveOrClose(true);
+                }}
+              >
+                <XCircle className="h-4 w-4" /> Close
               </Button>
             )}
           </div>
         </div>
 
-        <div className="grid gap-6 lg:grid-cols-3">
+        <div className="grid gap-4 sm:gap-6 lg:grid-cols-3">
           {/* Universal Media Player + Controls + Add Link */}
-          <div className="space-y-5 lg:col-span-2">
-            {(activeScreenStream || presenterId) && (
-              <ScreenShareStage
-                isPresenting={isPresenting}
-                presenterId={presenterId}
-                presenterName={presenterName}
-                stream={activeScreenStream}
-                onStopSharing={() => stopScreenShare(true)}
-                onResyncStream={resyncScreenShare}
-              />
-            )}
+          <div className="min-w-0 space-y-4 sm:space-y-5 lg:col-span-2">
+            <div className="sticky top-16 z-20 space-y-3 bg-background/95 pb-1 backdrop-blur-md lg:static lg:bg-transparent lg:pb-0 lg:backdrop-blur-none">
+              {(activeScreenStream || presenterId) && (
+                <ScreenShareStage
+                  isPresenting={isPresenting}
+                  presenterId={presenterId}
+                  presenterName={presenterName}
+                  stream={activeScreenStream}
+                  onStopSharing={() => stopScreenShare(true)}
+                  onResyncStream={resyncScreenShare}
+                />
+              )}
 
-            <Card>
-              <div className="relative aspect-video w-full bg-black" style={{ aspectRatio: '16 / 9' }}>
-                {!parsedCurrentMedia ? (
-                  <div className="absolute inset-0 flex h-full w-full flex-col items-center justify-center px-6 text-center text-white/70">
-                    <Music className="mb-2 h-10 w-10" />
-                    <p className="text-sm">
-                      Paste any link (YouTube, Spotify, SoundCloud, Vimeo, MP3/MP4, or any URL)
-                      below to start listening together
-                    </p>
-                  </div>
-                ) : parsedCurrentMedia.type === 'youtube' ? (
-                  <div
-                    ref={ytWrapperRef}
-                    className="absolute inset-0 h-full w-full [&_iframe]:block [&_iframe]:h-full [&_iframe]:w-full [&_iframe]:border-0"
-                  />
-                ) : parsedCurrentMedia.type === 'video' ? (
-                  <video
-                    ref={(el) => {
-                      htmlMediaRef.current = el;
-                    }}
-                    src={parsedCurrentMedia.src}
-                    controls
-                    playsInline
-                    onPause={() => {
-                      if (currentRoom.playback_status === 'playing') setLocalOutOfSync(true);
-                    }}
-                    onPlay={() => setLocalOutOfSync(false)}
-                    className="absolute inset-0 h-full w-full bg-black"
-                  />
-                ) : parsedCurrentMedia.type === 'audio' ? (
-                  <div className="absolute inset-0 flex h-full w-full flex-col items-center justify-center gap-5 bg-gradient-to-br from-slate-900 via-primary to-slate-900 p-8 text-white">
-                    <div className="flex h-20 w-20 items-center justify-center rounded-full bg-white/10 shadow-lg">
-                      <Disc3
-                        className={`h-10 w-10 text-sky ${
-                          currentRoom.playback_status === 'playing' ? 'animate-spin' : ''
-                        }`}
-                      />
+              <Card>
+                <div className="relative aspect-video w-full bg-black" style={{ aspectRatio: '16 / 9' }}>
+                  {!parsedCurrentMedia ? (
+                    <div className="absolute inset-0 flex h-full w-full flex-col items-center justify-center px-6 text-center text-white/70">
+                      <Music className="mb-2 h-10 w-10" />
+                      <p className="text-xs sm:text-sm">
+                        Paste any link (YouTube, Spotify, SoundCloud, Vimeo, MP3/MP4, or any URL)
+                        below to start watching together
+                      </p>
                     </div>
-                    <p className="max-w-md truncate text-center text-base font-semibold">
-                      {currentRoom.current_video_title || parsedCurrentMedia.title}
-                    </p>
-                    <audio
+                  ) : parsedCurrentMedia.type === 'youtube' ? (
+                    <div
+                      ref={ytWrapperRef}
+                      className="absolute inset-0 h-full w-full [&_iframe]:block [&_iframe]:h-full [&_iframe]:w-full [&_iframe]:border-0"
+                    />
+                  ) : parsedCurrentMedia.type === 'video' ? (
+                    <video
                       ref={(el) => {
                         htmlMediaRef.current = el;
                       }}
                       src={parsedCurrentMedia.src}
                       controls
+                      playsInline
                       onPause={() => {
                         if (currentRoom.playback_status === 'playing') setLocalOutOfSync(true);
                       }}
                       onPlay={() => setLocalOutOfSync(false)}
-                      className="w-full max-w-md"
+                      onEnded={() => {
+                        if (isHost && queue.length > 0) void handleSkipNext();
+                      }}
+                      className="absolute inset-0 h-full w-full bg-black"
                     />
-                  </div>
-                ) : (
-                  <iframe
-                    key={parsedCurrentMedia.src}
-                    src={parsedCurrentMedia.src}
-                    title={currentRoom.current_video_title || parsedCurrentMedia.title}
-                    className="absolute inset-0 h-full w-full border-0 bg-background"
-                    allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
-                    allowFullScreen
-                  />
-                )}
-              </div>
-
-              <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <p className="truncate font-semibold">
-                      {currentRoom.current_video_title || 'No track selected'}
-                    </p>
-                    {parsedCurrentMedia && (
-                      <Badge variant="outline" className="shrink-0 text-[10px]">
-                        {parsedCurrentMedia.providerLabel}
-                      </Badge>
-                    )}
-                  </div>
-                  <p className="text-xs text-muted-foreground capitalize">
-                    Status: {currentRoom.playback_status}
-                    {localOutOfSync
-                      ? ' · Paused locally (click Sync to catch up)'
-                      : parsedCurrentMedia?.type === 'embed'
-                        ? ' · Embedded player (open source if site restricts framing)'
-                        : ' · Real-time synchronized playback'}
-                  </p>
+                  ) : parsedCurrentMedia.type === 'audio' ? (
+                    <div className="absolute inset-0 flex h-full w-full flex-col items-center justify-center gap-4 bg-gradient-to-br from-slate-900 via-primary to-slate-900 p-6 text-white sm:gap-5 sm:p-8">
+                      <div className="flex h-16 w-16 items-center justify-center rounded-full bg-white/10 shadow-lg sm:h-20 sm:w-20">
+                        <Disc3
+                          className={`h-8 w-8 text-sky sm:h-10 sm:w-10 ${
+                            currentRoom.playback_status === 'playing' ? 'animate-spin' : ''
+                          }`}
+                        />
+                      </div>
+                      <p className="max-w-md truncate text-center text-sm font-semibold sm:text-base">
+                        {currentRoom.current_video_title || parsedCurrentMedia.title}
+                      </p>
+                      <audio
+                        ref={(el) => {
+                          htmlMediaRef.current = el;
+                        }}
+                        src={parsedCurrentMedia.src}
+                        controls
+                        onPause={() => {
+                          if (currentRoom.playback_status === 'playing') setLocalOutOfSync(true);
+                        }}
+                        onPlay={() => setLocalOutOfSync(false)}
+                        onEnded={() => {
+                          if (isHost && queue.length > 0) void handleSkipNext();
+                        }}
+                        className="w-full max-w-md"
+                      />
+                    </div>
+                  ) : (
+                    <iframe
+                      key={parsedCurrentMedia.src}
+                      src={parsedCurrentMedia.src}
+                      title={currentRoom.current_video_title || parsedCurrentMedia.title}
+                      className="absolute inset-0 h-full w-full border-0 bg-background"
+                      allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+                      allowFullScreen
+                    />
+                  )}
                 </div>
 
-                <div className="flex flex-wrap gap-2">
-                  {(parsedCurrentMedia?.type === 'youtube' ||
-                    parsedCurrentMedia?.type === 'audio' ||
-                    parsedCurrentMedia?.type === 'video') && (
-                    <>
-                      <Button
-                        size="sm"
-                        variant={localOutOfSync ? 'accent' : 'outline'}
-                        disabled={syncingMedia}
-                        onClick={handleCatchUpSync}
-                        title="Catch up to the room's live playback position"
-                      >
-                        <RefreshCw
-                          className={`h-4 w-4 ${syncingMedia ? 'animate-spin' : ''}`}
-                        />
-                        Sync
+                <CardContent className="flex flex-col gap-3 p-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:p-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <p className="truncate text-sm font-semibold sm:text-base">
+                        {currentRoom.current_video_title || 'No track selected'}
+                      </p>
+                      {parsedCurrentMedia && (
+                        <Badge variant="outline" className="shrink-0 text-[10px]">
+                          {parsedCurrentMedia.providerLabel}
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground capitalize">
+                      Status: {currentRoom.playback_status}
+                      {localOutOfSync
+                        ? ' · Out of sync locally (tap Sync to catch up)'
+                        : parsedCurrentMedia?.type === 'embed'
+                          ? ' · Embedded player (open source if site restricts framing)'
+                          : ' · Real-time synchronized playback'}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5 sm:gap-2">
+                    {(parsedCurrentMedia?.type === 'youtube' ||
+                      parsedCurrentMedia?.type === 'audio' ||
+                      parsedCurrentMedia?.type === 'video') && (
+                      <>
+                        <Button
+                          size="sm"
+                          variant={localOutOfSync ? 'accent' : 'outline'}
+                          className={cn(
+                            'h-9',
+                            localOutOfSync && 'animate-pulse ring-2 ring-accent/40'
+                          )}
+                          disabled={syncingMedia}
+                          onClick={handleCatchUpSync}
+                          title="Catch up to the room's live playback position"
+                        >
+                          <RefreshCw
+                            className={`h-4 w-4 ${syncingMedia ? 'animate-spin' : ''}`}
+                          />
+                          Sync
+                        </Button>
+                        <Button
+                          size="sm"
+                          className="h-9"
+                          variant={currentRoom.playback_status === 'playing' ? 'outline' : 'accent'}
+                          onClick={() =>
+                            handleSyncPlayback(
+                              currentRoom.playback_status === 'playing' ? 'paused' : 'playing'
+                            )
+                          }
+                        >
+                          {currentRoom.playback_status === 'playing' ? (
+                            <>
+                              <Pause className="h-4 w-4" /> Pause All
+                            </>
+                          ) : (
+                            <>
+                              <Play className="h-4 w-4" /> Play All
+                            </>
+                          )}
+                        </Button>
+                      </>
+                    )}
+
+                    {parsedCurrentMedia && (
+                      <Button size="sm" variant="outline" className="h-9" asChild>
+                        <a
+                          href={
+                            parsedCurrentMedia.type === 'youtube'
+                              ? `https://www.youtube.com/watch?v=${parsedCurrentMedia.src}`
+                              : parsedCurrentMedia.idOrUrl
+                          }
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          <ExternalLink className="h-4 w-4" />{' '}
+                          <span className="hidden sm:inline">
+                            {parsedCurrentMedia.type === 'youtube' ? 'Open in YouTube' : 'Open Link'}
+                          </span>
+                          <span className="sm:hidden">Open</span>
+                        </a>
                       </Button>
-                      <Button
-                        size="sm"
-                        variant={currentRoom.playback_status === 'playing' ? 'outline' : 'accent'}
-                        onClick={() =>
-                          handleSyncPlayback(
-                            currentRoom.playback_status === 'playing' ? 'paused' : 'playing'
-                          )
-                        }
-                      >
-                        {currentRoom.playback_status === 'playing' ? (
-                          <>
-                            <Pause className="h-4 w-4" /> Pause for All
-                          </>
-                        ) : (
-                          <>
-                            <Play className="h-4 w-4" /> Play for All
-                          </>
-                        )}
-                      </Button>
-                    </>
-                  )}
+                    )}
 
-                  {parsedCurrentMedia && (
-                    <Button size="sm" variant="outline" asChild>
-                      <a
-                        href={
-                          parsedCurrentMedia.type === 'youtube'
-                            ? `https://www.youtube.com/watch?v=${parsedCurrentMedia.src}`
-                            : parsedCurrentMedia.idOrUrl
-                        }
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        <ExternalLink className="h-4 w-4" />{' '}
-                        {parsedCurrentMedia.type === 'youtube' ? 'Open in YouTube' : 'Open Link'}
-                      </a>
-                    </Button>
-                  )}
-
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={handleSkipNext}
-                    disabled={queue.length === 0}
-                  >
-                    <SkipForward className="h-4 w-4" /> Next
-                  </Button>
-
-                  {currentRoom.current_video_id && (
                     <Button
                       size="sm"
-                      variant="ghost"
-                      title="Clear current track"
-                      onClick={async () => {
-                        const supabase = createClient();
-                        try {
-                          playerRef.current?.destroy?.();
-                        } catch {
-                          // Ignore
-                        }
-                        playerRef.current = null;
-                        playerReadyRef.current = false;
-                        loadedVideoIdRef.current = null;
-                        await supabase
-                          .from('music_rooms')
-                          .update({
-                            current_video_id: null,
-                            current_video_title: null,
-                            current_video_thumbnail: null,
-                            playback_status: 'paused',
-                            playback_position: 0,
-                          })
-                          .eq('id', currentRoom.id);
-                        toast.info('Player cleared.');
+                      variant="outline"
+                      className="h-9"
+                      onClick={() => {
+                        void triggerHaptic('light');
+                        void handleSkipNext();
                       }}
+                      disabled={queue.length === 0}
                     >
-                      <RotateCcw className="h-4 w-4" /> Clear
+                      <SkipForward className="h-4 w-4" /> Next
                     </Button>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
+
+                    {currentRoom.current_video_id && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-9"
+                        title="Clear current track"
+                        onClick={async () => {
+                          void triggerHaptic('light');
+                          const supabase = createClient();
+                          try {
+                            playerRef.current?.destroy?.();
+                          } catch {
+                            // Ignore
+                          }
+                          playerRef.current = null;
+                          playerReadyRef.current = false;
+                          loadedVideoIdRef.current = null;
+                          await supabase
+                            .from('music_rooms')
+                            .update({
+                              current_video_id: null,
+                              current_video_title: null,
+                              current_video_thumbnail: null,
+                              playback_status: 'paused',
+                              playback_position: 0,
+                            })
+                            .eq('id', currentRoom.id);
+                          await loadRoomState(currentRoom.id);
+                          toast.info('Player cleared.');
+                        }}
+                      >
+                        <RotateCcw className="h-4 w-4" /> Clear
+                      </Button>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* Native APK / Mobile Segment Tabs */}
+              <div className="grid grid-cols-4 gap-1 rounded-xl border bg-muted/60 p-1 lg:hidden">
+                {(
+                  [
+                    { id: 'media', label: 'Add / YT', icon: Link2 },
+                    { id: 'queue', label: `Queue (${queue.length})`, icon: ListMusic },
+                    { id: 'chat', label: `Chat (${messages.length})`, icon: MessageCircle },
+                    { id: 'crew', label: `Crew (${roomMembers.length})`, icon: Users },
+                  ] as const
+                ).map((t) => {
+                  const Icon = t.icon;
+                  const active = mobileTab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        setMobileTab(t.id);
+                        void triggerHaptic('light');
+                      }}
+                      className={cn(
+                        'flex min-h-[38px] items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[11px] font-semibold transition-all',
+                        active
+                          ? 'bg-background text-primary shadow-sm dark:text-sky'
+                          : 'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{t.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
             {/* Paste Any Media URL or Search YouTube */}
-            <Card>
+            <Card className={cn(mobileTab === 'media' ? 'block' : 'hidden lg:block')}>
               <CardHeader className="pb-3">
                 <CardTitle className="text-base">Add Any Link or Music to Watch Party</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
                 <form onSubmit={(e) => handleAddMediaUrl(e, false)} className="space-y-2.5">
                   <div className="flex flex-col gap-2 sm:flex-row">
-                    <div className="relative flex-1">
-                      <Link2 className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                      <Input
-                        placeholder="Paste any link (YouTube, Spotify, SoundCloud, Vimeo, MP3/MP4, or any URL)"
-                        value={mediaUrlInput}
-                        onChange={(e) => setMediaUrlInput(e.target.value)}
-                        className="pl-9"
-                      />
+                    <div className="relative flex flex-1 gap-1.5">
+                      <div className="relative flex-1">
+                        <Link2 className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                        <Input
+                          placeholder="Paste YouTube, Spotify, MP4, or media link"
+                          value={mediaUrlInput}
+                          onChange={(e) => setMediaUrlInput(e.target.value)}
+                          className="pl-9 text-base sm:text-sm"
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-10 shrink-0 px-3"
+                        onClick={handlePasteClipboard}
+                        title="Paste link from clipboard"
+                      >
+                        <ClipboardPaste className="h-4 w-4" />
+                        <span className="hidden sm:inline">Paste</span>
+                      </Button>
                     </div>
                     <Input
                       placeholder="Custom title (optional)"
                       value={customTitleInput}
                       onChange={(e) => setCustomTitleInput(e.target.value)}
-                      className="sm:w-44"
+                      className="text-base sm:w-44 sm:text-sm"
                     />
                   </div>
                   <div className="flex gap-2">
-                    <Button type="submit" variant="outline" disabled={!mediaUrlInput.trim()}>
+                    <Button
+                      type="submit"
+                      variant="outline"
+                      className="flex-1 sm:flex-none"
+                      disabled={!mediaUrlInput.trim()}
+                    >
                       <Plus className="h-4 w-4" /> Add to Queue
                     </Button>
                     <Button
                       type="button"
+                      className="flex-1 sm:flex-none"
                       disabled={!mediaUrlInput.trim()}
                       onClick={(e) => handleAddMediaUrl(e, true)}
                     >
@@ -1047,7 +1318,7 @@ export default function WatchPartyPage() {
                       placeholder="Search YouTube music videos..."
                       value={ytSearchQuery}
                       onChange={(e) => setYtSearchQuery(e.target.value)}
-                      className="pl-9"
+                      className="pl-9 text-base sm:text-sm"
                     />
                   </div>
                   <Button type="submit" variant="secondary" disabled={searchingYt}>
@@ -1092,13 +1363,13 @@ export default function WatchPartyPage() {
           </div>
 
           {/* Right Column: Queue, Members, Chat */}
-          <div className="space-y-5">
+          <div className="min-w-0 space-y-4 sm:space-y-5">
             {/* Shared Queue */}
-            <Card>
+            <Card className={cn(mobileTab === 'queue' ? 'block' : 'hidden lg:block')}>
               <CardHeader className="pb-3">
                 <CardTitle className="text-base">Shared Queue ({queue.length})</CardTitle>
               </CardHeader>
-              <CardContent className="max-h-60 space-y-2 overflow-y-auto">
+              <CardContent className="max-h-72 space-y-2 overflow-y-auto lg:max-h-60">
                 {queue.length === 0 ? (
                   <p className="py-4 text-center text-xs text-muted-foreground">
                     Queue is empty. Add any link or song to keep the vibe going!
@@ -1157,7 +1428,7 @@ export default function WatchPartyPage() {
             </Card>
 
             {/* Listeners */}
-            <Card>
+            <Card className={cn(mobileTab === 'crew' ? 'block' : 'hidden lg:block')}>
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
                   <Users className="h-4 w-4 text-sky" /> Listeners ({roomMembers.length})
@@ -1180,12 +1451,12 @@ export default function WatchPartyPage() {
             </Card>
 
             {/* Room Chat */}
-            <Card className="flex flex-col">
+            <Card className={cn('flex-col', mobileTab === 'chat' ? 'flex' : 'hidden lg:flex')}>
               <CardHeader className="pb-3">
                 <CardTitle className="text-base">Room Chat</CardTitle>
               </CardHeader>
               <CardContent className="flex flex-col space-y-3">
-                <div className="h-48 space-y-2 overflow-y-auto rounded-lg bg-muted/40 p-3">
+                <div className="h-56 space-y-2 overflow-y-auto rounded-lg bg-muted/40 p-3 lg:h-48">
                   {messages.length === 0 ? (
                     <p className="py-12 text-center text-xs text-muted-foreground">
                       Say hi to your travel crew!
@@ -1200,12 +1471,14 @@ export default function WatchPartyPage() {
                       </div>
                     ))
                   )}
+                  <div ref={chatEndRef} />
                 </div>
                 <form onSubmit={handleSendChat} className="flex gap-2">
                   <Input
                     placeholder="Message room..."
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
+                    className="text-base sm:text-sm"
                   />
                   <Button type="submit" size="icon">
                     <Send className="h-4 w-4" />

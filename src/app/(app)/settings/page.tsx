@@ -16,11 +16,22 @@ import {
   KeyRound,
   Palette,
   Check,
+  MapPin,
+  ScreenShare,
+  Camera,
+  Bell,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { Geolocation } from '@capacitor/geolocation';
+import { Camera as CapCamera } from '@capacitor/camera';
+import { PushNotifications } from '@capacitor/push-notifications';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers';
 import { COLOR_THEMES } from '@/constants';
+import { isCapacitorAndroid, isNativeApp } from '@/lib/native/platform';
+import { isNativeScreenShareSupported } from '@/lib/native/screen-share';
+import { getNativeCurrentPosition } from '@/lib/native/location';
+import { triggerHaptic } from '@/lib/native/haptics';
 import { cn, formatCurrency, getInitials } from '@/lib/utils';
 import type { ThemePreference } from '@/types/database';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -43,6 +54,132 @@ export default function SettingsPage() {
 
   const [totalTrips, setTotalTrips] = useState(0);
   const [totalPaid, setTotalPaid] = useState(0);
+  const [locPerm, setLocPerm] = useState<string>('checking');
+  const [camPerm, setCamPerm] = useState<string>('checking');
+  const [notifPerm, setNotifPerm] = useState<string>('checking');
+  const [screenSharePerm, setScreenSharePerm] = useState<string>('checking');
+
+  useEffect(() => {
+    const checkPermissions = async () => {
+      try {
+        if (isNativeApp()) {
+          const geo = await Geolocation.checkPermissions();
+          setLocPerm(geo.location === 'granted' || geo.coarseLocation === 'granted' ? 'granted' : geo.location);
+          const cam = await CapCamera.checkPermissions();
+          setCamPerm(cam.camera === 'granted' ? 'granted' : cam.camera);
+          const notif = await PushNotifications.checkPermissions();
+          setNotifPerm(notif.receive === 'granted' ? 'granted' : notif.receive);
+          const ss = await isNativeScreenShareSupported();
+          setScreenSharePerm(ss ? 'ready' : 'unsupported');
+        } else {
+          if (typeof navigator !== 'undefined' && navigator.permissions) {
+            try {
+              const g = await navigator.permissions.query({ name: 'geolocation' as PermissionName });
+              setLocPerm(g.state);
+            } catch {
+              setLocPerm('prompt');
+            }
+          } else {
+            setLocPerm('prompt');
+          }
+          setCamPerm('prompt');
+          setNotifPerm(
+            typeof Notification !== 'undefined' ? Notification.permission : 'default'
+          );
+          setScreenSharePerm(
+            typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getDisplayMedia)
+              ? 'ready'
+              : 'unsupported'
+          );
+        }
+      } catch {
+        setLocPerm('prompt');
+        setCamPerm('prompt');
+        setNotifPerm('prompt');
+        setScreenSharePerm(isCapacitorAndroid() ? 'ready' : 'prompt');
+      }
+    };
+    void checkPermissions();
+  }, []);
+
+  const handleRequestLocationPerm = async () => {
+    try {
+      await getNativeCurrentPosition();
+      setLocPerm('granted');
+      void triggerHaptic('success');
+      toast.success('Location access granted!');
+    } catch (err: unknown) {
+      setLocPerm('denied');
+      toast.error(err instanceof Error ? err.message : 'Location permission denied.');
+    }
+  };
+
+  const handleRequestCameraPerm = async () => {
+    try {
+      if (isNativeApp()) {
+        const res = await CapCamera.requestPermissions({ permissions: ['camera', 'photos'] });
+        const status = res.camera === 'granted' ? 'granted' : res.camera;
+        setCamPerm(status);
+        if (status === 'granted') {
+          void triggerHaptic('success');
+          toast.success('Camera & Photos permission granted!');
+        } else {
+          toast.error('Camera permission denied.');
+        }
+      } else {
+        setCamPerm('granted');
+        toast.info('Browser will prompt for file/camera access when uploading.');
+      }
+    } catch {
+      toast.error('Could not request camera permission.');
+    }
+  };
+
+  const handleRequestNotifPerm = async () => {
+    try {
+      if (isNativeApp()) {
+        const res = await PushNotifications.requestPermissions();
+        setNotifPerm(res.receive);
+        if (res.receive === 'granted') {
+          if (process.env.NEXT_PUBLIC_ENABLE_NATIVE_PUSH === 'true') {
+            await PushNotifications.register().catch(() => {});
+          }
+          void triggerHaptic('success');
+          toast.success('Notifications enabled!');
+        } else {
+          toast.error('Notification permission denied.');
+        }
+      } else if (typeof Notification !== 'undefined') {
+        const res = await Notification.requestPermission();
+        setNotifPerm(res);
+        toast.success(`Notification permission: ${res}`);
+      }
+    } catch {
+      toast.error('Could not request notification permission.');
+    }
+  };
+
+  const handleCheckScreenShare = async () => {
+    if (isCapacitorAndroid()) {
+      const ok = await isNativeScreenShareSupported();
+      setScreenSharePerm(ok ? 'ready' : 'unsupported');
+      void triggerHaptic('light');
+      toast.success(
+        ok
+          ? 'Android Screen Share (MediaProjection) is ready! Android will ask for confirmation each time you start sharing in Watch Party.'
+          : 'Screen Share plugin unavailable.'
+      );
+      return;
+    }
+    const supported =
+      typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getDisplayMedia);
+    setScreenSharePerm(supported ? 'ready' : 'unsupported');
+    toast.info(
+      supported
+        ? 'Screen Share is supported! Your browser will prompt when you click Share Screen in Watch Party.'
+        : 'Screen Share is not supported in this browser.'
+    );
+  };
 
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -460,6 +597,103 @@ export default function SettingsPage() {
         loading={revokingSessions}
         onConfirm={handleConfirmSessionAction}
       />
+
+      {/* App Permissions & Privacy */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <ShieldCheck className="h-4 w-4 text-emerald-500" /> App Permissions &amp; Access
+          </CardTitle>
+          <CardDescription>
+            Manage device permissions for Location Sharing, Watch Party Screen Share, Camera, and Notifications.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="divide-y">
+          <div className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-500">
+                <MapPin className="h-4 w-4" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold">Location Access</p>
+                <p className="text-xs text-muted-foreground">
+                  Used for Find My Group, SOS alerts, and Explore Nearby distances. Status:{' '}
+                  <span className="font-medium capitalize text-foreground">{locPerm}</span>
+                </p>
+              </div>
+            </div>
+            <Button
+              size="sm"
+              variant={locPerm === 'granted' ? 'secondary' : 'default'}
+              onClick={handleRequestLocationPerm}
+            >
+              {locPerm === 'granted' ? 'Allowed' : 'Allow Location'}
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 py-3">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-500">
+                <ScreenShare className="h-4 w-4" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold">Screen Share (Watch Party)</p>
+                <p className="text-xs text-muted-foreground">
+                  Streams your screen to your trip crew via Android MediaProjection. Status:{' '}
+                  <span className="font-medium capitalize text-foreground">{screenSharePerm}</span>
+                </p>
+              </div>
+            </div>
+            <Button size="sm" variant="outline" onClick={handleCheckScreenShare}>
+              {screenSharePerm === 'ready' ? 'Ready (Per-Session Prompt)' : 'Check Support'}
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 py-3">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-500">
+                <Camera className="h-4 w-4" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold">Camera &amp; Photos</p>
+                <p className="text-xs text-muted-foreground">
+                  Used for scanning bills in Expenses and uploading documents to Travel Vault. Status:{' '}
+                  <span className="font-medium capitalize text-foreground">{camPerm}</span>
+                </p>
+              </div>
+            </div>
+            <Button
+              size="sm"
+              variant={camPerm === 'granted' ? 'secondary' : 'outline'}
+              onClick={handleRequestCameraPerm}
+            >
+              {camPerm === 'granted' ? 'Allowed' : 'Allow Camera'}
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 py-3 last:pb-0">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-500/15 text-violet-500">
+                <Bell className="h-4 w-4" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold">Push Notifications</p>
+                <p className="text-xs text-muted-foreground">
+                  Alerts for expense splits, trip invites, SOS, and group messages. Status:{' '}
+                  <span className="font-medium capitalize text-foreground">{notifPerm}</span>
+                </p>
+              </div>
+            </div>
+            <Button
+              size="sm"
+              variant={notifPerm === 'granted' ? 'secondary' : 'outline'}
+              onClick={handleRequestNotifPerm}
+            >
+              {notifPerm === 'granted' ? 'Allowed' : 'Enable Alerts'}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
     </div>
   );
 }

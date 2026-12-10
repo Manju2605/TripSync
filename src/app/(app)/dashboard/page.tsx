@@ -535,11 +535,11 @@ export default function DashboardPage() {
       )}
 
       {/* Main Asymmetric Two-Column Dashboard Grid */}
-      <div className="grid items-start gap-5 lg:grid-cols-12">
+      <div className="grid min-w-0 items-start gap-5 lg:grid-cols-12">
         {/* Left Column (Upcoming Trip + Quick Actions) */}
-        <div className="space-y-5 lg:col-span-7">
+        <div className="min-w-0 space-y-5 lg:col-span-7">
           {/* Featured Upcoming Trip */}
-          <section className="glass-panel rounded-2xl p-5">
+          <section className="glass-panel min-w-0 overflow-hidden rounded-2xl p-4 sm:p-5">
             <div className="mb-4 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-amber-400" />
@@ -753,9 +753,9 @@ export default function DashboardPage() {
         </div>
 
         {/* Right Column (Overall Trip Expenses + Upcoming Activities) */}
-        <div className="space-y-5 lg:col-span-5">
+        <div className="min-w-0 space-y-5 lg:col-span-5">
           {/* Overall Trip Expenses */}
-          <section className="glass-panel rounded-2xl p-5">
+          <section className="glass-panel min-w-0 overflow-hidden rounded-2xl p-4 sm:p-5">
             <div className="mb-4 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <PieChartIcon className="h-4 w-4 text-sky" />

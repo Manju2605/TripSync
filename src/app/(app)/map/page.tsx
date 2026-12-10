@@ -24,6 +24,8 @@ import { useAuth } from '@/components/providers';
 import { useGoogleMaps } from '@/components/maps/google-map-loader';
 import { sendNotifications } from '@/lib/notifications';
 import { calculateDistanceMeters, formatDistance, getInitials } from '@/lib/utils';
+import { watchNativePosition } from '@/lib/native/location';
+import { triggerHaptic } from '@/lib/native/haptics';
 import type { ItineraryItem, MemberLocation, Trip, TripMember } from '@/types/database';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -53,7 +55,7 @@ export default function LiveMapPage() {
   const [thresholdMeters, setThresholdMeters] = useState(500);
   const [isSos, setIsSos] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
-  const watchIdRef = useRef<number | null>(null);
+  const stopWatchRef = useRef<(() => void) | null>(null);
 
   // Navigation State
   const [navDestination, setNavDestination] = useState('');
@@ -152,11 +154,11 @@ export default function LiveMapPage() {
     };
   }, [selectedTripId, loadTripData]);
 
-  // Opt-In Geolocation Watcher
+  // Opt-In Geolocation Watcher (Web + Native Android Capacitor)
   const stopSharing = useCallback(async () => {
-    if (watchIdRef.current !== null && navigator.geolocation) {
-      navigator.geolocation.clearWatch(watchIdRef.current);
-      watchIdRef.current = null;
+    if (stopWatchRef.current) {
+      stopWatchRef.current();
+      stopWatchRef.current = null;
     }
     setIsSharing(false);
     setIsSos(false);
@@ -170,62 +172,52 @@ export default function LiveMapPage() {
     }
   }, [user, selectedTripId]);
 
-  const startSharing = useCallback(() => {
-    if (!navigator.geolocation) {
-      setGpsError('Geolocation is not supported by your browser.');
-      toast.error('Geolocation is not supported by your browser.');
-      return;
-    }
+  const startSharing = useCallback(async () => {
     if (!user || !selectedTripId) return;
 
     setGpsError(null);
     setIsSharing(true);
     const expiresAt = new Date(Date.now() + durationMinutes * 60 * 1000).toISOString();
 
-    const pushCoords = async (pos: GeolocationPosition) => {
-      const { latitude, longitude, accuracy } = pos.coords;
-      const supabase = createClient();
-      await supabase.from('locations').upsert(
-        {
+    const stopFn = await watchNativePosition(
+      async ({ lat, lng, accuracy }) => {
+        const supabase = createClient();
+        await supabase.from('locations').upsert(
+          {
+            trip_id: selectedTripId,
+            user_id: user.id,
+            latitude: lat,
+            longitude: lng,
+            accuracy: accuracy ?? null,
+            is_sharing: true,
+            is_sos: isSos,
+            sharing_expires_at: expiresAt,
+            separation_threshold_meters: thresholdMeters,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'trip_id,user_id' }
+        );
+        await supabase.from('location_history').insert({
           trip_id: selectedTripId,
           user_id: user.id,
-          latitude,
-          longitude,
-          accuracy,
-          is_sharing: true,
-          is_sos: isSos,
-          sharing_expires_at: expiresAt,
-          separation_threshold_meters: thresholdMeters,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'trip_id,user_id' }
-      );
-      await supabase.from('location_history').insert({
-        trip_id: selectedTripId,
-        user_id: user.id,
-        latitude,
-        longitude,
-      });
-    };
-
-    watchIdRef.current = navigator.geolocation.watchPosition(
-      pushCoords,
-      (err) => {
-        setGpsError(
-          err.code === 1
-            ? 'Location permission was denied. Please enable location access in your browser settings.'
-            : 'Unable to acquire GPS signal.'
-        );
-        setIsSharing(false);
+          latitude: lat,
+          longitude: lng,
+        });
       },
-      { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
+      (err) => {
+        setGpsError(err.message || 'Unable to acquire GPS signal.');
+        setIsSharing(false);
+      }
     );
+
+    stopWatchRef.current = stopFn;
   }, [user, selectedTripId, durationMinutes, thresholdMeters, isSos]);
 
   useEffect(() => {
     return () => {
-      if (watchIdRef.current !== null && navigator.geolocation) {
-        navigator.geolocation.clearWatch(watchIdRef.current);
+      if (stopWatchRef.current) {
+        stopWatchRef.current();
+        stopWatchRef.current = null;
       }
     };
   }, []);
@@ -370,6 +362,7 @@ export default function LiveMapPage() {
     if (!user || !selectedTripId) return;
     const nextSos = !isSos;
     setIsSos(nextSos);
+    void triggerHaptic(nextSos ? 'warning' : 'light');
     const supabase = createClient();
     await supabase
       .from('locations')

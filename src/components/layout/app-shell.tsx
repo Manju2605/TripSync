@@ -50,6 +50,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { cn, getInitials } from '@/lib/utils';
+import { triggerHaptic } from '@/lib/native/haptics';
 
 const iconMap = {
   LayoutDashboard,
@@ -263,31 +264,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main Content Wrapper */}
-      <div className="flex min-w-0 flex-1 flex-col pb-16 lg:pb-0">
+      <div className="flex min-w-0 flex-1 flex-col overflow-x-clip pb-24 lg:pb-0">
         {/* Top Header Bar */}
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-border/70 bg-background/80 px-4 backdrop-blur-xl sm:px-6 dark:border-white/[0.07] dark:bg-background/80">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-1.5 border-b border-border/70 bg-background/80 px-3 backdrop-blur-xl sm:gap-4 sm:px-6 dark:border-white/[0.07] dark:bg-background/80">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-3">
             <Button
               variant="ghost"
               size="icon"
-              className="lg:hidden"
+              className="shrink-0 lg:hidden"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open menu"
             >
               <Menu className="h-5 w-5" />
             </Button>
-            <BrandLogo href="/dashboard" size="sm" className="lg:hidden" />
+            <BrandLogo href="/dashboard" size="sm" className="shrink-0 lg:hidden" />
             <CommandSearch />
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
             <Button
               variant="ghost"
               size="icon"
               onClick={openHowItWorks}
               title="How TripSync Works"
               aria-label="Help: How TripSync Works"
-              className="rounded-full border border-border/70 bg-muted/40 hover:bg-muted dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.1]"
+              className="hidden sm:inline-flex rounded-full border border-border/70 bg-muted/40 hover:bg-muted dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.1]"
             >
               <HelpCircle className="h-4 w-4 text-cyan-600 dark:text-cyan-400" />
             </Button>
@@ -342,8 +343,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </header>
 
         {/* Page Content */}
-        <main className="flex-1 p-4 sm:p-6">
-          <div className="mx-auto max-w-7xl">{children}</div>
+        <main className="min-w-0 flex-1 p-4 sm:p-6">
+          <div className="mx-auto w-full min-w-0 max-w-7xl">{children}</div>
         </main>
       </div>
 
@@ -423,7 +424,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </AnimatePresence>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 flex h-16 items-center justify-around border-t bg-card/95 backdrop-blur-md lg:hidden dark:border-white/[0.08] dark:bg-card/95">
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t bg-card/95 pt-1 pb-[max(1.75rem,env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden dark:border-white/[0.08] dark:bg-card/95">
         {MOBILE_BOTTOM_TABS.map((tab) => {
           const Icon = tab.icon;
           const active = isRouteActive(tab.href);
@@ -431,8 +432,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Link
               key={tab.href}
               href={tab.href}
+              onClick={() => void triggerHaptic('light')}
               className={cn(
-                'flex flex-col items-center justify-center gap-1 px-2 py-1 text-[11px] font-medium',
+                'flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 px-2 py-1 text-[11px] font-medium active:scale-95 transition-transform',
                 active ? 'text-primary dark:text-sky' : 'text-muted-foreground'
               )}
             >

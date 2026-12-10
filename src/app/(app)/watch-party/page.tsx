@@ -359,10 +359,27 @@ export default function WatchPartyPage() {
         height: '100%',
         width: '100%',
         videoId,
-        playerVars: { autoplay: 1, modestbranding: 1, rel: 0 },
+        playerVars: {
+          autoplay: 1,
+          playsinline: 1,
+          enablejsapi: 1,
+          modestbranding: 1,
+          rel: 0,
+          origin: typeof window !== 'undefined' ? window.location.origin : undefined,
+        },
         events: {
-          onReady: () => {
+          onReady: (event: { target?: { getIframe?: () => HTMLIFrameElement } }) => {
             try {
+              const iframe = event?.target?.getIframe?.();
+              if (iframe) {
+                iframe.style.width = '100%';
+                iframe.style.height = '100%';
+                iframe.style.display = 'block';
+                iframe.setAttribute(
+                  'allow',
+                  'autoplay; encrypted-media; picture-in-picture; fullscreen'
+                );
+              }
               const latest = currentRoomRef.current || currentRoom;
               const targetPos = computeExpectedPosition(latest);
               if (targetPos > 1) playerRef.current?.seekTo?.(targetPos, true);
@@ -745,7 +762,7 @@ export default function WatchPartyPage() {
             )}
 
             <Card className="overflow-hidden">
-              <div className="aspect-video w-full bg-black">
+              <div className="relative aspect-video w-full bg-black">
                 {!parsedCurrentMedia ? (
                   <div className="flex h-full flex-col items-center justify-center px-6 text-center text-white/70">
                     <Music className="mb-2 h-10 w-10" />
@@ -755,7 +772,7 @@ export default function WatchPartyPage() {
                     </p>
                   </div>
                 ) : parsedCurrentMedia.type === 'youtube' ? (
-                  <div ref={ytWrapperRef} className="h-full w-full" />
+                  <div ref={ytWrapperRef} className="absolute inset-0 h-full w-full" />
                 ) : parsedCurrentMedia.type === 'video' ? (
                   <video
                     ref={(el) => {

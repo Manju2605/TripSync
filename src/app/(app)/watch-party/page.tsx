@@ -49,7 +49,16 @@ declare global {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     YT?: any;
     onYouTubeIframeAPIReady?: () => void;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    onSpotifyIframeApiReady?: (IFrameAPI: any) => void;
   }
+}
+
+function getSpotifyUri(embedSrc: string): string | null {
+  const match = embedSrc.match(
+    /open\.spotify\.com\/embed\/(track|album|playlist|episode|show)\/([a-zA-Z0-9]+)/i
+  );
+  return match ? `spotify:${match[1].toLowerCase()}:${match[2]}` : null;
 }
 
 interface YouTubeSearchResult {
@@ -89,9 +98,19 @@ export default function WatchPartyPage() {
   const ytWrapperRef = useRef<HTMLDivElement | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const playerRef = useRef<any>(null);
+  const spotifyWrapperRef = useRef<HTMLDivElement | null>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const spotifyApiRef = useRef<any>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const spotifyControllerRef = useRef<any>(null);
+  const spotifyPosRef = useRef(0);
+  const spotifyUriRef = useRef<string | null>(null);
+  const spotifyPausedRef = useRef(true);
   const htmlMediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
   const currentRoomRef = useRef<MusicRoom | null>(null);
   const [ytReady, setYtReady] = useState(false);
+  const [spotifyReady, setSpotifyReady] = useState(false);
+  const [embedSyncKey, setEmbedSyncKey] = useState(0);
   const [localOutOfSync, setLocalOutOfSync] = useState(false);
   const [syncingMedia, setSyncingMedia] = useState(false);
 
@@ -143,6 +162,30 @@ export default function WatchPartyPage() {
     return () => window.clearInterval(poll);
   }, []);
 
+  // Load official Spotify Embed IFrame API
+  useEffect(() => {
+    if (spotifyApiRef.current) {
+      setSpotifyReady(true);
+      return;
+    }
+    const existingScript = document.querySelector(
+      'script[src="https://open.spotify.com/embed/iframe-api/v1"]'
+    );
+    if (!existingScript) {
+      const tag = document.createElement('script');
+      tag.src = 'https://open.spotify.com/embed/iframe-api/v1';
+      tag.async = true;
+      document.head.appendChild(tag);
+    }
+    const prevSpotifyReady = window.onSpotifyIframeApiReady;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    window.onSpotifyIframeApiReady = (IFrameAPI: any) => {
+      prevSpotifyReady?.(IFrameAPI);
+      spotifyApiRef.current = IFrameAPI;
+      setSpotifyReady(true);
+    };
+  }, []);
+
   const [ytEmbedError, setYtEmbedError] = useState<string | null>(null);
   const isApplyingRemoteSyncRef = useRef(false);
 
@@ -150,6 +193,13 @@ export default function WatchPartyPage() {
     if (!currentRoom?.current_video_id) return null;
     return parseMediaSource(currentRoom.current_video_id);
   }, [currentRoom?.current_video_id]);
+
+  const spotifyUri = useMemo(() => {
+    if (parsedCurrentMedia?.type !== 'embed' || parsedCurrentMedia.providerLabel !== 'Spotify') {
+      return null;
+    }
+    return getSpotifyUri(parsedCurrentMedia.src);
+  }, [parsedCurrentMedia]);
 
   const loadTripsAndRooms = useCallback(async () => {
     if (!user || !isSupabaseConfigured()) return;
@@ -332,6 +382,38 @@ export default function WatchPartyPage() {
           mediaEl.pause();
         }
         setLocalOutOfSync(false);
+        return expectedPos;
+      }
+
+      if (media.type === 'embed' && media.providerLabel === 'Spotify') {
+        const spController = spotifyControllerRef.current;
+        if (spController) {
+          try {
+            isApplyingRemoteSyncRef.current = true;
+            window.setTimeout(() => {
+              isApplyingRemoteSyncRef.current = false;
+            }, 900);
+            if (Math.abs(spotifyPosRef.current - expectedPos) > seekThreshold) {
+              spController.seek?.(Math.max(0, Math.floor(expectedPos)));
+            }
+            if (room.playback_status === 'playing') {
+              if (spotifyPausedRef.current) {
+                spController.play?.();
+              }
+            } else if (!spotifyPausedRef.current) {
+              spController.pause?.();
+            }
+            setLocalOutOfSync(false);
+          } catch {
+            // Ignore transient Spotify embed controller errors
+          }
+        }
+        return expectedPos;
+      }
+
+      if (media.type === 'embed') {
+        setEmbedSyncKey((k) => k + 1);
+        setLocalOutOfSync(false);
       }
       return expectedPos;
     },
@@ -389,8 +471,11 @@ export default function WatchPartyPage() {
             try {
               const iframe = event?.target?.getIframe?.();
               if (iframe) {
+                iframe.style.position = 'absolute';
+                iframe.style.inset = '0';
                 iframe.style.width = '100%';
                 iframe.style.height = '100%';
+                iframe.style.border = '0';
                 iframe.style.display = 'block';
                 iframe.setAttribute(
                   'allow',
@@ -463,6 +548,93 @@ export default function WatchPartyPage() {
     currentRoom?.playback_position,
     currentRoom?.playback_updated_at,
     computeExpectedPosition,
+    applyLocalSync,
+  ]);
+
+  // Sync Spotify Embed IFrame API player with room state
+  useEffect(() => {
+    if (!currentRoom || !spotifyUri) {
+      if (spotifyControllerRef.current) {
+        try {
+          spotifyControllerRef.current.destroy?.();
+        } catch {
+          // Ignore teardown errors
+        }
+        spotifyControllerRef.current = null;
+      }
+      spotifyUriRef.current = null;
+      spotifyPosRef.current = 0;
+      spotifyPausedRef.current = true;
+      if (spotifyWrapperRef.current) {
+        spotifyWrapperRef.current.innerHTML = '';
+      }
+      return;
+    }
+
+    if (!spotifyReady || !spotifyApiRef.current || !spotifyWrapperRef.current) return;
+
+    if (!spotifyControllerRef.current) {
+      spotifyWrapperRef.current.innerHTML = '';
+      const mountNode = document.createElement('div');
+      mountNode.style.width = '100%';
+      mountNode.style.height = '100%';
+      spotifyWrapperRef.current.appendChild(mountNode);
+      spotifyUriRef.current = spotifyUri;
+
+      spotifyApiRef.current.createController(
+        mountNode,
+        { uri: spotifyUri, width: '100%', height: '100%' },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (controller: any) => {
+          spotifyControllerRef.current = controller;
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          controller.addListener?.('playback_update', (e: any) => {
+            const data = e?.data;
+            if (!data) return;
+            const posSec = (data.position || 0) / 1000;
+            spotifyPosRef.current = posSec;
+            const isPaused = Boolean(data.isPaused);
+            const prevPaused = spotifyPausedRef.current;
+            spotifyPausedRef.current = isPaused;
+
+            const latest = currentRoomRef.current;
+            if (!latest || isApplyingRemoteSyncRef.current) return;
+
+            if (!isPaused && (prevPaused || latest.playback_status !== 'playing')) {
+              setLocalOutOfSync(false);
+              if (latest.playback_status !== 'playing') {
+                void handleSyncPlayback('playing', posSec);
+              }
+            } else if (isPaused && !prevPaused && latest.playback_status === 'playing') {
+              void handleSyncPlayback('paused', posSec);
+            }
+          });
+
+          const latest = currentRoomRef.current || currentRoom;
+          applyLocalSync(latest, 1.8);
+        }
+      );
+      return;
+    }
+
+    if (spotifyUriRef.current !== spotifyUri) {
+      spotifyUriRef.current = spotifyUri;
+      spotifyPosRef.current = 0;
+      try {
+        spotifyControllerRef.current.loadUri?.(spotifyUri);
+      } catch {
+        // Ignore transient Spotify load errors
+      }
+    }
+
+    applyLocalSync(currentRoom, 1.8);
+  }, [
+    spotifyReady,
+    spotifyUri,
+    currentRoom,
+    currentRoom?.playback_status,
+    currentRoom?.playback_position,
+    currentRoom?.playback_updated_at,
     applyLocalSync,
   ]);
 
@@ -548,12 +720,32 @@ export default function WatchPartyPage() {
     loadRoomState(room.id);
   };
 
-  const handleSyncPlayback = async (status: 'playing' | 'paused') => {
+  const handleSyncPlayback = async (status: 'playing' | 'paused', posOverride?: number) => {
     if (!currentRoom) return;
     const pos =
-      parsedCurrentMedia?.type === 'youtube'
-        ? playerRef.current?.getCurrentTime?.() ?? currentRoom.playback_position ?? 0
-        : htmlMediaRef.current?.currentTime ?? currentRoom.playback_position ?? 0;
+      typeof posOverride === 'number'
+        ? posOverride
+        : parsedCurrentMedia?.type === 'youtube'
+          ? playerRef.current?.getCurrentTime?.() ?? currentRoom.playback_position ?? 0
+          : spotifyUri
+            ? spotifyPosRef.current ?? currentRoom.playback_position ?? 0
+            : htmlMediaRef.current?.currentTime ?? currentRoom.playback_position ?? 0;
+
+    if (spotifyUri && spotifyControllerRef.current) {
+      try {
+        isApplyingRemoteSyncRef.current = true;
+        window.setTimeout(() => {
+          isApplyingRemoteSyncRef.current = false;
+        }, 900);
+        if (status === 'playing') {
+          spotifyControllerRef.current.play?.();
+        } else {
+          spotifyControllerRef.current.pause?.();
+        }
+      } catch {
+        // Ignore transient Spotify embed controller errors
+      }
+    }
 
     const supabase = createClient();
     await supabase
@@ -807,7 +999,7 @@ export default function WatchPartyPage() {
                     </p>
                   </div>
                 ) : parsedCurrentMedia.type === 'youtube' ? (
-                  <div className="relative h-full w-full">
+                  <>
                     <div ref={ytWrapperRef} className="absolute inset-0 h-full w-full" />
                     {ytEmbedError && (
                       <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-black/90 p-6 text-center text-white">
@@ -823,7 +1015,7 @@ export default function WatchPartyPage() {
                         </Button>
                       </div>
                     )}
-                  </div>
+                  </>
                 ) : parsedCurrentMedia.type === 'video' ? (
                   <video
                     ref={(el) => {
@@ -863,12 +1055,14 @@ export default function WatchPartyPage() {
                       className="w-full max-w-md"
                     />
                   </div>
+                ) : spotifyUri ? (
+                  <div ref={spotifyWrapperRef} className="absolute inset-0 h-full w-full" />
                 ) : (
                   <iframe
-                    key={parsedCurrentMedia.src}
+                    key={`${parsedCurrentMedia.src}:${embedSyncKey}`}
                     src={parsedCurrentMedia.src}
                     title={currentRoom.current_video_title || parsedCurrentMedia.title}
-                    className="h-full w-full border-0 bg-background"
+                    className="absolute inset-0 h-full w-full border-0 bg-background"
                     allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
                     allowFullScreen
                   />
@@ -891,16 +1085,14 @@ export default function WatchPartyPage() {
                     Status: {currentRoom.playback_status}
                     {localOutOfSync
                       ? ' · Paused locally (click Sync to catch up)'
-                      : parsedCurrentMedia?.type === 'embed'
-                        ? ' · Embedded player (open source if site restricts framing)'
+                      : parsedCurrentMedia?.type === 'embed' && !spotifyUri
+                        ? ' · Embedded player (click Sync to reload)'
                         : ' · Real-time synchronized playback'}
                   </p>
                 </div>
 
                 <div className="flex flex-wrap gap-2">
-                  {(parsedCurrentMedia?.type === 'youtube' ||
-                    parsedCurrentMedia?.type === 'audio' ||
-                    parsedCurrentMedia?.type === 'video') && (
+                  {parsedCurrentMedia && (
                     <>
                       <Button
                         size="sm"

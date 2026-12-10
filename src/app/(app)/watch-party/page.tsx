@@ -1205,7 +1205,7 @@ export default function WatchPartyPage() {
         <div className="grid gap-4 sm:gap-6 lg:grid-cols-3">
           {/* Universal Media Player + Controls + Add Link */}
           <div className="min-w-0 space-y-4 sm:space-y-5 lg:col-span-2">
-            <div className="sticky top-16 z-20 space-y-3 bg-background/95 pb-1 backdrop-blur-md lg:static lg:bg-transparent lg:pb-0 lg:backdrop-blur-none">
+            <div className="space-y-3">
               {(activeScreenStream || presenterId || fallbackFrameUrl) && (
                 <ScreenShareStage
                   isPresenting={isPresenting}

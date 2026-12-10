@@ -30,6 +30,7 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
   const [presenterName, setPresenterName] = useState<string | null>(null);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [fallbackFrameUrl, setFallbackFrameUrl] = useState<string | null>(null);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const channelRef = useRef<any>(null);
@@ -41,6 +42,7 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
   const pendingViewerIceRef = useRef<RTCIceCandidateInit[]>([]);
   const pendingPresenterIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const nativeSessionRef = useRef<NativeScreenShareSession | null>(null);
+  const fallbackTimerRef = useRef<number | null>(null);
 
   const cleanupViewerPeer = useCallback(() => {
     try {
@@ -51,10 +53,15 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
     viewerPeerRef.current = null;
     pendingViewerIceRef.current = [];
     setRemoteStream(null);
+    setFallbackFrameUrl(null);
   }, []);
 
   const stopScreenShare = useCallback(
     (notify = true) => {
+      if (fallbackTimerRef.current !== null) {
+        window.clearInterval(fallbackTimerRef.current);
+        fallbackTimerRef.current = null;
+      }
       if (nativeSessionRef.current) {
         const session = nativeSessionRef.current;
         nativeSessionRef.current = null;
@@ -195,6 +202,37 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
         payload: { presenterId: userId, presenterName: userName },
       });
 
+      // Start lightweight frame-relay broadcaster so viewers behind strict mobile NATs never see a black screen
+      if (fallbackTimerRef.current !== null) {
+        window.clearInterval(fallbackTimerRef.current);
+      }
+      const snapVideo = document.createElement('video');
+      snapVideo.muted = true;
+      snapVideo.playsInline = true;
+      snapVideo.srcObject = stream;
+      void snapVideo.play().catch(() => {});
+      const snapCanvas = document.createElement('canvas');
+      const snapCtx = snapCanvas.getContext('2d');
+      fallbackTimerRef.current = window.setInterval(() => {
+        if (!isPresentingRef.current || !snapCtx || snapVideo.videoWidth === 0) return;
+        const targetW = Math.min(640, snapVideo.videoWidth);
+        const targetH = Math.max(
+          180,
+          Math.round((snapVideo.videoHeight / snapVideo.videoWidth) * targetW)
+        );
+        if (snapCanvas.width !== targetW || snapCanvas.height !== targetH) {
+          snapCanvas.width = targetW;
+          snapCanvas.height = targetH;
+        }
+        snapCtx.drawImage(snapVideo, 0, 0, targetW, targetH);
+        const dataUrl = snapCanvas.toDataURL('image/jpeg', 0.52);
+        channelRef.current?.send({
+          type: 'broadcast',
+          event: 'screen-frame',
+          payload: { presenterId: userId, dataUrl },
+        });
+      }, 650);
+
       toast.success('Screen sharing is live for everyone in the room!');
     } catch (err: unknown) {
       if (err instanceof Error && err.name === 'NotAllowedError') {
@@ -249,12 +287,20 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
         const inboundStream = new MediaStream();
 
         pc.ontrack = (event) => {
-          if (event.streams && event.streams[0]) {
-            setRemoteStream(event.streams[0]);
-          } else if (event.track) {
-            inboundStream.addTrack(event.track);
-            setRemoteStream(new MediaStream(inboundStream.getTracks()));
+          if (event.track) {
+            const existing = inboundStream.getTracks().some((t) => t.id === event.track.id);
+            if (!existing) {
+              inboundStream.addTrack(event.track);
+            }
           }
+          if (event.streams && event.streams[0]) {
+            for (const t of event.streams[0].getTracks()) {
+              if (!inboundStream.getTracks().some((et) => et.id === t.id)) {
+                inboundStream.addTrack(t);
+              }
+            }
+          }
+          setRemoteStream(new MediaStream(inboundStream.getTracks()));
         };
 
         pc.onicecandidate = (event) => {
@@ -329,6 +375,11 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
           }
         }
       })
+      .on('broadcast', { event: 'screen-frame' }, ({ payload }) => {
+        if (!isPresentingRef.current && payload?.dataUrl) {
+          setFallbackFrameUrl(payload.dataUrl);
+        }
+      })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
           channel.send({
@@ -362,6 +413,7 @@ export function useScreenShare({ roomId, userId, userName }: UseScreenShareOptio
     presenterName,
     localStream,
     remoteStream,
+    fallbackFrameUrl: isPresenting ? null : fallbackFrameUrl,
     startScreenShare,
     stopScreenShare,
     resyncScreenShare,

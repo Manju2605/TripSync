@@ -1,6 +1,7 @@
 package app.tripsync.mobile;
 
 import android.app.Activity;
+import android.app.DownloadManager;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -11,7 +12,9 @@ import android.media.Image;
 import android.media.ImageReader;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
+import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.util.Base64;
@@ -235,6 +238,41 @@ public class TripSyncScreenSharePlugin extends Plugin {
         }
         notifyListeners("screenStopped", new JSObject());
         call.resolve();
+    }
+
+    @PluginMethod
+    public void downloadFile(PluginCall call) {
+        String url = call.getString("url");
+        String fileName = call.getString("fileName");
+        if (url == null || url.isEmpty()) {
+            call.reject("Download URL is required");
+            return;
+        }
+        String safeName = (fileName != null && !fileName.isEmpty() ? fileName : "tripsync-file")
+                .replaceAll("[^a-zA-Z0-9._-]", "_");
+        try {
+            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
+            req.setTitle(safeName);
+            req.setDescription("Downloading from TripSync Travel Vault");
+            req.setNotificationVisibility(
+                    DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+            );
+            req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeName);
+            DownloadManager dm = (DownloadManager) getContext().getSystemService(
+                    Context.DOWNLOAD_SERVICE
+            );
+            if (dm == null) {
+                call.reject("DownloadManager unavailable");
+                return;
+            }
+            long id = dm.enqueue(req);
+            JSObject ret = new JSObject();
+            ret.put("downloadId", id);
+            ret.put("fileName", safeName);
+            call.resolve(ret);
+        } catch (Throwable err) {
+            call.reject("Download failed: " + err.getMessage());
+        }
     }
 
     private void stopInternal() {

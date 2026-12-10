@@ -16,6 +16,7 @@ import {
   FileText,
   Loader2,
   Camera,
+  ExternalLink,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
@@ -28,7 +29,8 @@ import {
 import { sendNotifications } from '@/lib/notifications';
 import { formatFileSize } from '@/lib/utils';
 import { captureOrPickImage } from '@/lib/native/camera';
-import { isNativeApp } from '@/lib/native/platform';
+import { downloadToAndroidLocalStorage } from '@/lib/native/download';
+import { isCapacitorAndroid, isNativeApp } from '@/lib/native/platform';
 import type { DocumentCategory, TravelDocument, Trip } from '@/types/database';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -198,11 +200,15 @@ export default function TravelVaultPage() {
     }
   };
 
-  const getSignedUrl = async (path: string) => {
+  const getSignedUrl = async (path: string, downloadFilename?: string) => {
     const supabase = createClient();
     const { data, error } = await supabase.storage
       .from('travel-vault')
-      .createSignedUrl(path, 300);
+      .createSignedUrl(
+        path,
+        300,
+        downloadFilename ? { download: downloadFilename } : undefined
+      );
     if (error || !data?.signedUrl) {
       toast.error('Could not generate secure document URL.');
       return null;
@@ -216,13 +222,37 @@ export default function TravelVaultPage() {
   };
 
   const handleDownload = async (doc: TravelDocument) => {
-    const url = await getSignedUrl(doc.file_path);
+    const url = await getSignedUrl(doc.file_path, doc.file_name);
     if (!url) return;
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = doc.file_name;
-    a.target = '_blank';
-    a.click();
+
+    if (isCapacitorAndroid()) {
+      const enqueued = await downloadToAndroidLocalStorage(url, doc.file_name);
+      if (enqueued) {
+        toast.success(`Saving "${doc.file_name}" to your phone's Downloads folder`);
+        return;
+      }
+    }
+    if (isNativeApp()) {
+      window.open(url, '_system');
+      toast.success(`Downloading ${doc.file_name}...`);
+      return;
+    }
+
+    try {
+      const res = await fetch(url);
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objectUrl;
+      a.download = doc.file_name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(objectUrl);
+      toast.success(`Downloaded ${doc.file_name}`);
+    } catch {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
   };
 
   const handleRename = async (e: React.FormEvent) => {
@@ -548,12 +578,31 @@ export default function TravelVaultPage() {
                   alt={previewDoc.doc.title}
                   className="max-h-[70vh] w-full rounded-lg object-contain"
                 />
-              ) : previewDoc.doc.mime_type === 'application/pdf' ? (
-                <iframe
-                  src={previewDoc.url}
-                  title={previewDoc.doc.title}
-                  className="h-[70vh] w-full rounded-lg border"
-                />
+              ) : previewDoc.doc.mime_type === 'application/pdf' ||
+                previewDoc.doc.file_name.toLowerCase().endsWith('.pdf') ? (
+                <div className="space-y-3">
+                  <iframe
+                    src={
+                      isCapacitorAndroid()
+                        ? `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(
+                            previewDoc.url
+                          )}`
+                        : previewDoc.url
+                    }
+                    title={previewDoc.doc.title}
+                    className="h-[65vh] w-full rounded-lg border bg-background"
+                  />
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <Button size="sm" variant="outline" asChild>
+                      <a href={previewDoc.url} target="_blank" rel="noreferrer">
+                        <ExternalLink className="h-4 w-4" /> Open PDF
+                      </a>
+                    </Button>
+                    <Button size="sm" onClick={() => handleDownload(previewDoc.doc)}>
+                      <Download className="h-4 w-4" /> Download PDF
+                    </Button>
+                  </div>
+                </div>
               ) : (
                 <div className="py-10 text-center">
                   <p className="mb-4 text-sm text-muted-foreground">

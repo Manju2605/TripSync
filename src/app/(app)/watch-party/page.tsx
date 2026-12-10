@@ -89,6 +89,8 @@ export default function WatchPartyPage() {
   const ytWrapperRef = useRef<HTMLDivElement | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const playerRef = useRef<any>(null);
+  const playerReadyRef = useRef(false);
+  const loadedVideoIdRef = useRef<string | null>(null);
   const htmlMediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
   const currentRoomRef = useRef<MusicRoom | null>(null);
   const [ytReady, setYtReady] = useState(false);
@@ -128,8 +130,21 @@ export default function WatchPartyPage() {
       tag.src = 'https://www.youtube.com/iframe_api';
       document.head.appendChild(tag);
     }
+    const prevReady = window.onYouTubeIframeAPIReady;
     window.onYouTubeIframeAPIReady = () => {
+      prevReady?.();
       setYtReady(true);
+    };
+
+    const poll = window.setInterval(() => {
+      if (window.YT?.Player) {
+        setYtReady(true);
+        window.clearInterval(poll);
+      }
+    }, 250);
+
+    return () => {
+      window.clearInterval(poll);
     };
   }, []);
 
@@ -263,6 +278,8 @@ export default function WatchPartyPage() {
         // Ignore teardown errors
       }
       playerRef.current = null;
+      playerReadyRef.current = false;
+      loadedVideoIdRef.current = null;
     };
   }, []);
 
@@ -283,7 +300,7 @@ export default function WatchPartyPage() {
 
       if (media.type === 'youtube') {
         const player = playerRef.current;
-        if (player) {
+        if (player && playerReadyRef.current) {
           try {
             if (typeof player.getCurrentTime === 'function') {
               const currentPos = player.getCurrentTime();
@@ -335,6 +352,8 @@ export default function WatchPartyPage() {
           // Ignore teardown errors
         }
         playerRef.current = null;
+        playerReadyRef.current = false;
+        loadedVideoIdRef.current = null;
       }
       if (ytWrapperRef.current) {
         ytWrapperRef.current.innerHTML = '';
@@ -350,21 +369,55 @@ export default function WatchPartyPage() {
     if (!playerRef.current) {
       ytWrapperRef.current.innerHTML = '';
       const mountNode = document.createElement('div');
+      mountNode.style.position = 'absolute';
+      mountNode.style.inset = '0';
       mountNode.style.width = '100%';
       mountNode.style.height = '100%';
       ytWrapperRef.current.appendChild(mountNode);
+
+      playerReadyRef.current = false;
+      loadedVideoIdRef.current = videoId;
 
       playerRef.current = new window.YT.Player(mountNode, {
         height: '100%',
         width: '100%',
         videoId,
-        playerVars: { autoplay: 1, modestbranding: 1, rel: 0 },
+        playerVars: {
+          autoplay: 1,
+          playsinline: 1,
+          enablejsapi: 1,
+          modestbranding: 1,
+          rel: 0,
+          origin: typeof window !== 'undefined' ? window.location.origin : undefined,
+        },
         events: {
-          onReady: () => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onReady: (event: any) => {
+            playerReadyRef.current = true;
             try {
+              const iframe = event?.target?.getIframe?.() as HTMLIFrameElement | undefined;
+              if (iframe) {
+                iframe.style.position = 'absolute';
+                iframe.style.inset = '0';
+                iframe.style.width = '100%';
+                iframe.style.height = '100%';
+                iframe.style.border = '0';
+                iframe.setAttribute(
+                  'allow',
+                  'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share'
+                );
+                iframe.setAttribute('allowfullscreen', 'true');
+              }
+
               const latest = currentRoomRef.current || currentRoom;
               const targetPos = computeExpectedPosition(latest);
-              if (targetPos > 1) playerRef.current?.seekTo?.(targetPos, true);
+              const wantedId = loadedVideoIdRef.current;
+              const currentId = event?.target?.getVideoData?.()?.video_id;
+              if (wantedId && currentId && wantedId !== currentId) {
+                event.target?.loadVideoById?.(wantedId, targetPos);
+              } else if (targetPos > 1) {
+                playerRef.current?.seekTo?.(targetPos, true);
+              }
               if (latest.playback_status === 'playing') {
                 playerRef.current?.playVideo?.();
               } else {
@@ -385,6 +438,15 @@ export default function WatchPartyPage() {
               setLocalOutOfSync(false);
             }
           },
+          onError: (event: { data: number }) => {
+            if (event?.data === 101 || event?.data === 150) {
+              toast.error(
+                'This YouTube video blocks embedded playback. Try another video or tap Open in YouTube.'
+              );
+            } else {
+              toast.error('YouTube video could not be played here. Try another link.');
+            }
+          },
         },
       });
       return;
@@ -392,13 +454,19 @@ export default function WatchPartyPage() {
 
     try {
       const player = playerRef.current;
-      if (typeof player.getVideoData === 'function') {
-        const loadedId = player.getVideoData()?.video_id;
-        if (loadedId && loadedId !== videoId) {
-          player.loadVideoById?.(videoId, expectedPos);
+      const loadedId =
+        (typeof player.getVideoData === 'function' ? player.getVideoData()?.video_id : null) ||
+        loadedVideoIdRef.current;
+
+      if (loadedVideoIdRef.current !== videoId || (loadedId && loadedId !== videoId)) {
+        loadedVideoIdRef.current = videoId;
+        if (playerReadyRef.current && typeof player.loadVideoById === 'function') {
+          player.loadVideoById(videoId, expectedPos);
         }
       }
-      applyLocalSync(currentRoom, 1.8);
+      if (playerReadyRef.current) {
+        applyLocalSync(currentRoom, 1.8);
+      }
     } catch {
       // Ignore transient YT player state errors
     }
@@ -512,6 +580,7 @@ export default function WatchPartyPage() {
       })
       .eq('id', currentRoom.id);
     setLocalOutOfSync(false);
+    await loadRoomState(currentRoom.id);
   };
 
   const handleCatchUpSync = async () => {
@@ -573,6 +642,7 @@ export default function WatchPartyPage() {
       });
       toast.success(`Added "${title}" to queue!`);
     }
+    await loadRoomState(currentRoom.id);
   };
 
   const handleAddMediaUrl = async (e: React.FormEvent, playNow = false) => {
@@ -662,6 +732,8 @@ export default function WatchPartyPage() {
       // Ignore teardown errors
     }
     playerRef.current = null;
+    playerReadyRef.current = false;
+    loadedVideoIdRef.current = null;
     setCurrentRoom(null);
     loadTripsAndRooms();
   };
@@ -742,10 +814,10 @@ export default function WatchPartyPage() {
               />
             )}
 
-            <Card className="overflow-hidden">
-              <div className="aspect-video w-full bg-black">
+            <Card>
+              <div className="relative aspect-video w-full bg-black" style={{ aspectRatio: '16 / 9' }}>
                 {!parsedCurrentMedia ? (
-                  <div className="flex h-full flex-col items-center justify-center px-6 text-center text-white/70">
+                  <div className="absolute inset-0 flex h-full w-full flex-col items-center justify-center px-6 text-center text-white/70">
                     <Music className="mb-2 h-10 w-10" />
                     <p className="text-sm">
                       Paste any link (YouTube, Spotify, SoundCloud, Vimeo, MP3/MP4, or any URL)
@@ -753,7 +825,10 @@ export default function WatchPartyPage() {
                     </p>
                   </div>
                 ) : parsedCurrentMedia.type === 'youtube' ? (
-                  <div ref={ytWrapperRef} className="h-full w-full" />
+                  <div
+                    ref={ytWrapperRef}
+                    className="absolute inset-0 h-full w-full [&_iframe]:block [&_iframe]:h-full [&_iframe]:w-full [&_iframe]:border-0"
+                  />
                 ) : parsedCurrentMedia.type === 'video' ? (
                   <video
                     ref={(el) => {
@@ -766,10 +841,10 @@ export default function WatchPartyPage() {
                       if (currentRoom.playback_status === 'playing') setLocalOutOfSync(true);
                     }}
                     onPlay={() => setLocalOutOfSync(false)}
-                    className="h-full w-full bg-black"
+                    className="absolute inset-0 h-full w-full bg-black"
                   />
                 ) : parsedCurrentMedia.type === 'audio' ? (
-                  <div className="flex h-full flex-col items-center justify-center gap-5 bg-gradient-to-br from-slate-900 via-primary to-slate-900 p-8 text-white">
+                  <div className="absolute inset-0 flex h-full w-full flex-col items-center justify-center gap-5 bg-gradient-to-br from-slate-900 via-primary to-slate-900 p-8 text-white">
                     <div className="flex h-20 w-20 items-center justify-center rounded-full bg-white/10 shadow-lg">
                       <Disc3
                         className={`h-10 w-10 text-sky ${
@@ -798,7 +873,7 @@ export default function WatchPartyPage() {
                     key={parsedCurrentMedia.src}
                     src={parsedCurrentMedia.src}
                     title={currentRoom.current_video_title || parsedCurrentMedia.title}
-                    className="h-full w-full border-0 bg-background"
+                    className="absolute inset-0 h-full w-full border-0 bg-background"
                     allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
                     allowFullScreen
                   />
@@ -866,10 +941,19 @@ export default function WatchPartyPage() {
                     </>
                   )}
 
-                  {parsedCurrentMedia && parsedCurrentMedia.type !== 'youtube' && (
+                  {parsedCurrentMedia && (
                     <Button size="sm" variant="outline" asChild>
-                      <a href={parsedCurrentMedia.idOrUrl} target="_blank" rel="noreferrer">
-                        <ExternalLink className="h-4 w-4" /> Open Link
+                      <a
+                        href={
+                          parsedCurrentMedia.type === 'youtube'
+                            ? `https://www.youtube.com/watch?v=${parsedCurrentMedia.src}`
+                            : parsedCurrentMedia.idOrUrl
+                        }
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <ExternalLink className="h-4 w-4" />{' '}
+                        {parsedCurrentMedia.type === 'youtube' ? 'Open in YouTube' : 'Open Link'}
                       </a>
                     </Button>
                   )}
@@ -896,6 +980,8 @@ export default function WatchPartyPage() {
                           // Ignore
                         }
                         playerRef.current = null;
+                        playerReadyRef.current = false;
+                        loadedVideoIdRef.current = null;
                         await supabase
                           .from('music_rooms')
                           .update({

@@ -54,6 +54,15 @@ export async function startNativeAndroidScreenShare(
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
+  canvas.style.position = 'fixed';
+  canvas.style.top = '0';
+  canvas.style.left = '0';
+  canvas.style.width = '2px';
+  canvas.style.height = '2px';
+  canvas.style.opacity = '0.01';
+  canvas.style.pointerEvents = 'none';
+  canvas.style.zIndex = '-1';
+  document.body.appendChild(canvas);
   const ctx = canvas.getContext('2d');
 
   if (ctx) {
@@ -63,9 +72,24 @@ export async function startNativeAndroidScreenShare(
 
   const stream = canvas.captureStream(10);
   let active = true;
+  let lastDataUrl = '';
+
+  // Keep captureStream alive with periodic redraws if screen is static
+  const keepAlive = window.setInterval(() => {
+    if (!active || !ctx) return;
+    if (!lastDataUrl) {
+      ctx.fillStyle = '#09111e';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    const track = stream.getVideoTracks()[0] as MediaStreamTrack & { requestFrame?: () => void };
+    if (typeof track?.requestFrame === 'function') {
+      track.requestFrame();
+    }
+  }, 250);
 
   const frameListener = await TripSyncScreenShare.addListener('screenFrame', (frame) => {
     if (!active || !ctx || !frame?.dataUrl) return;
+    lastDataUrl = frame.dataUrl;
     const img = new Image();
     img.onload = () => {
       if (!active) return;
@@ -74,6 +98,10 @@ export async function startNativeAndroidScreenShare(
         canvas.height = img.height;
       }
       ctx.drawImage(img, 0, 0);
+      const track = stream.getVideoTracks()[0] as MediaStreamTrack & { requestFrame?: () => void };
+      if (typeof track?.requestFrame === 'function') {
+        track.requestFrame();
+      }
     };
     img.src = frame.dataUrl;
   });
@@ -90,6 +118,12 @@ export async function startNativeAndroidScreenShare(
     stream,
     stop: async () => {
       active = false;
+      window.clearInterval(keepAlive);
+      try {
+        canvas.remove();
+      } catch {
+        // Ignore
+      }
       try {
         await frameListener.remove();
         await stopListener.remove();

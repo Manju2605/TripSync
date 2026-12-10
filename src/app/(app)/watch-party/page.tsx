@@ -101,6 +101,7 @@ export default function WatchPartyPage() {
     presenterName,
     localStream,
     remoteStream,
+    fallbackFrameUrl,
     startScreenShare,
     stopScreenShare,
     resyncScreenShare,
@@ -731,12 +732,13 @@ export default function WatchPartyPage() {
         <div className="grid gap-6 lg:grid-cols-3">
           {/* Universal Media Player + Controls + Add Link */}
           <div className="space-y-5 lg:col-span-2">
-            {(activeScreenStream || presenterId) && (
+            {(activeScreenStream || presenterId || fallbackFrameUrl) && (
               <ScreenShareStage
                 isPresenting={isPresenting}
                 presenterId={presenterId}
                 presenterName={presenterName}
                 stream={activeScreenStream}
+                fallbackFrameUrl={fallbackFrameUrl}
                 onStopSharing={() => stopScreenShare(true)}
                 onResyncStream={resyncScreenShare}
               />
